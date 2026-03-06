@@ -61,15 +61,14 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "create_node",
-    "Create a node in the brain. Auto-deduplicates, validates metadata against type schema, resolves tags, and auto-links to related nodes. Use for capturing any piece of knowledge: thoughts, people, books, bookmarks, actions, personal info — anything.",
+    "Create a node in the brain. Metadata fields are validated against the type's schema — each type has a primary field (e.g. 'content' for thoughts, 'name' for people, 'title' for books). Auto-deduplicates, resolves tags, and auto-links to related nodes.",
     {
       type: z.string().min(1).describe("Node type (must exist — use list_types to check, create_type to add)"),
-      name: z.string().min(1).describe("Display name or summary of the node"),
-      metadata: z.record(z.string(), z.unknown()).default({}).describe("Node data (validated against type schema, extra fields allowed)"),
+      metadata: z.record(z.string(), z.unknown()).describe("Node data — must include the type's primary field (e.g. content, name, title)"),
       tags: z.array(z.string()).default([]).describe("Tags for this node (auto-deduped)"),
     },
-    async ({ type, name, metadata, tags }) => {
-      const result = await createNode(type, name, metadata as Record<string, unknown>, tags, db, env);
+    async ({ type, metadata, tags }) => {
+      const result = await createNode(type, metadata as Record<string, unknown>, tags, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
@@ -91,15 +90,14 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "update_node",
-    "Update a node's name, metadata, or tags. Metadata is merged (new fields added, existing fields updated). Tags are replaced if provided. Re-embeds automatically.",
+    "Update a node's metadata or tags. Metadata is merged (new fields added, existing updated). Tags are replaced if provided. Re-embeds automatically.",
     {
       node_id: z.string().describe("The node ID to update"),
-      name: z.string().optional().describe("New name"),
       metadata: z.record(z.string(), z.unknown()).optional().describe("Metadata fields to add/update (merged with existing)"),
       tags: z.array(z.string()).optional().describe("New tags (replaces all existing tags)"),
     },
-    async ({ node_id, name, metadata, tags }) => {
-      const result = await updateNode(node_id, name ?? null, (metadata as Record<string, unknown>) ?? null, tags ?? null, db, env);
+    async ({ node_id, metadata, tags }) => {
+      const result = await updateNode(node_id, (metadata as Record<string, unknown>) ?? null, tags ?? null, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );

@@ -20,7 +20,6 @@ export const nodes = pgTable(
   {
     id: uuid("id").primaryKey(),
     type: text("type").notNull().references(() => nodeTypes.name),
-    name: text("name").notNull(),
     metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     embedding: vector("embedding", { dimensions: 1024 }),

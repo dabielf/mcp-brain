@@ -3,6 +3,7 @@ export interface FieldDef {
   required?: boolean;
   default?: unknown;
   values?: string[]; // for enum type
+  primary?: boolean;
 }
 
 export type TypeSchema = Record<string, FieldDef>;
@@ -65,4 +66,34 @@ export function validateMetadata(
   }
 
   return { valid: errors.length === 0, errors, withDefaults };
+}
+
+export function getPrimaryField(schema: Record<string, unknown>): string | null {
+  const typedSchema = schema as TypeSchema;
+  for (const [field, def] of Object.entries(typedSchema)) {
+    if (def.primary) return field;
+  }
+  return null;
+}
+
+export function buildEmbedText(
+  type: string,
+  metadata: Record<string, unknown>,
+  schema: Record<string, unknown>
+): string {
+  const primaryField = getPrimaryField(schema);
+  const parts: string[] = [type + ":"];
+
+  if (primaryField && metadata[primaryField]) {
+    parts.push(String(metadata[primaryField]));
+  }
+
+  for (const [key, value] of Object.entries(metadata)) {
+    if (key === primaryField) continue;
+    if (value === undefined || value === null) continue;
+    if (typeof value === "object") continue; // skip arrays/objects like sub_actions
+    parts.push(key + ": " + String(value));
+  }
+
+  return parts.join(" ");
 }
