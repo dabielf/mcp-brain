@@ -1,12 +1,16 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "agents/mcp";
+import { sql } from "drizzle-orm";
 import type { Env } from "./env.js";
 import { authenticate, jsonError, verifyApiKey, renderAuthorizePage } from "./auth.js";
+import { createDb } from "./database.js";
 import { createMcpBrainServer } from "./mcp.js";
+import { nodeLinks } from "./schema.js";
+import { getSetting } from "./settings.js";
 
 export type { Env };
 
-export default new OAuthProvider({
+const oauthProvider = new OAuthProvider({
   apiRoute: "/mcp/oauth",
   apiHandler: {
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -70,3 +74,14 @@ export default new OAuthProvider({
   tokenEndpoint: "/token",
   clientRegistrationEndpoint: "/register",
 });
+
+export default {
+  fetch: oauthProvider.fetch.bind(oauthProvider),
+
+  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    const db = createDb(env.SUPABASE_DB_URL);
+    const threshold = (await getSetting<number>("prune_threshold", db, env)) ?? 0.2;
+    await db.delete(nodeLinks).where(sql`${nodeLinks.score} < ${threshold}`);
+    console.log(`Cron: pruned links below ${threshold} score`);
+  },
+};
