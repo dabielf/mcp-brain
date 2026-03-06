@@ -1,0 +1,62 @@
+import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import { createMcpHandler } from "agents/mcp";
+import type { Env } from "./env.js";
+import { jsonError, verifyApiKey, renderAuthorizePage } from "./auth.js";
+import { createMcpBrainServer } from "./mcp.js";
+
+export type { Env };
+
+export default new OAuthProvider({
+  apiRoute: "/mcp/oauth",
+  apiHandler: {
+    async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+      const server = createMcpBrainServer(env);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const handler = createMcpHandler(server as any, { route: "/mcp/oauth" });
+      return handler(request, env, ctx);
+    },
+  },
+  defaultHandler: {
+    async fetch(request: Request, env: Env): Promise<Response> {
+      const url = new URL(request.url);
+
+      if (url.pathname === "/authorize" && request.method === "GET") {
+        return renderAuthorizePage(request.url);
+      }
+
+      if (url.pathname === "/authorize" && request.method === "POST") {
+        const formData = await request.formData();
+        const apiKey = formData.get("api_key") as string;
+        const oauthReqUrl = formData.get("oauthReqUrl") as string;
+
+        if (!verifyApiKey(apiKey, env)) {
+          return new Response(
+            renderAuthorizePage(oauthReqUrl).body,
+            { status: 401, headers: { "Content-Type": "text/html" } }
+          );
+        }
+
+        const oauthReq = new Request(oauthReqUrl);
+        const oauthReqInfo = await env.OAUTH_PROVIDER.parseAuthRequest(oauthReq);
+        if (!oauthReqInfo.clientId) {
+          return jsonError("Invalid OAuth request", 400);
+        }
+
+        const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
+          request: oauthReqInfo,
+          userId: "owner",
+          metadata: { label: "MCP Brain owner" },
+          scope: oauthReqInfo.scope,
+          props: { role: "owner" },
+        });
+
+        return Response.redirect(redirectTo, 302);
+      }
+
+      return jsonError("Not found", 404);
+    },
+  },
+  authorizeEndpoint: "/authorize",
+  tokenEndpoint: "/token",
+  clientRegistrationEndpoint: "/register",
+});
