@@ -4,6 +4,7 @@ import type { Env } from "./env.js";
 import { AUTO_LINK_MIN, AUTO_LINK_MAX } from "./env.js";
 import { embed, extractAiText, cleanJsonResponse } from "./ai.js";
 import { resolveNode, resolveTag } from "./dedup.js";
+import { getSetting } from "./settings.js";
 import { validateMetadata, getPrimaryField, buildEmbedText } from "./validation.js";
 import { nodes, nodeTypes, nodeLinks, tags, nodeTags } from "./schema.js";
 import type { Database } from "./database.js";
@@ -80,6 +81,22 @@ export async function createNode(
       }).onConflictDoNothing();
 
       autoLinks.push(r.id);
+    }
+
+    // Auto-consolidate linked entity-type nodes
+    if (autoLinks.length > 0) {
+      const consolidateTypes = (await getSetting<string[]>("auto_consolidate_types", db, env)) ?? [];
+      if (consolidateTypes.length > 0) {
+        const linkedNodeRows = await db
+          .select({ id: nodes.id, type: nodes.type })
+          .from(nodes)
+          .where(inArray(nodes.id, autoLinks));
+        for (const ln of linkedNodeRows) {
+          if (consolidateTypes.includes(ln.type)) {
+            await consolidateNode(ln.id, db, env);
+          }
+        }
+      }
     }
   }
 
@@ -774,6 +791,17 @@ ${primaryField ? `- Do not modify the primary field "${primaryField}"` : ""}
     const embedText = buildEmbedText(target.type, newMeta, targetSchema);
     const vector = await embed(embedText, env);
     await db.update(nodes).set({ metadata: newMeta, embedding: vector }).where(eq(nodes.id, nodeId));
+  }
+
+  // Decay all links that were read during consolidation
+  const decayFactor = (await getSetting<number>("decay_factor", db, env)) ?? 0.7;
+  if (linkedIds.length > 0) {
+    await db.update(nodeLinks)
+      .set({ score: sql`${nodeLinks.score} * ${decayFactor}` })
+      .where(or(
+        and(eq(nodeLinks.nodeAId, nodeId), inArray(nodeLinks.nodeBId, linkedIds)),
+        and(eq(nodeLinks.nodeBId, nodeId), inArray(nodeLinks.nodeAId, linkedIds)),
+      ));
   }
 
   return {
