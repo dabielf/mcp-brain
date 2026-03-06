@@ -1,4 +1,4 @@
-import { pgTable, text, uuid, jsonb, index, timestamp, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, uuid, jsonb, index, timestamp, primaryKey, integer } from "drizzle-orm/pg-core";
 import { vector } from "drizzle-orm/pg-core";
 
 export const nodeTypes = pgTable(
@@ -24,6 +24,8 @@ export const nodes = pgTable(
     metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     embedding: vector("embedding", { dimensions: 1024 }),
+    accessCount: integer("access_count").notNull().default(0),
+    lastAccessed: timestamp("last_accessed", { withTimezone: true }),
   },
   (table) => [
     index("mb_nodes_type_idx").on(table.type),

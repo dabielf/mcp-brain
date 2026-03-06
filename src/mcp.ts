@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createDb } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
-import { createNode, searchNodes, updateNode, deleteNode, getStats, linkManager, weeklyReview } from "./nodes.js";
+import { createNode, searchNodes, updateNode, deleteNode, getStats, linkManager, weeklyReview, forgottenNodes } from "./nodes.js";
 
 export function createMcpBrainServer(env: Env) {
   const server = new McpServer({ name: "mcp-brain", version: "1.0.0" });
@@ -148,6 +148,19 @@ export function createMcpBrainServer(env: Env) {
     {},
     async () => {
       const result = await weeklyReview(db, env);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  server.tool(
+    "forgotten_nodes",
+    "Surface neglected or forgotten nodes — things saved but never revisited, or not accessed in a long time. Use when the user asks 'what am I forgetting?' or wants to rediscover old ideas.",
+    {
+      type: z.string().optional().describe("Filter by node type (e.g. 'bookmark', 'thought')"),
+      limit: z.coerce.number().min(1).max(50).default(10).describe("Max results"),
+    },
+    async ({ type, limit }) => {
+      const result = await forgottenNodes(type ?? null, limit, db);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );

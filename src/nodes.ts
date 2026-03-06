@@ -119,15 +119,19 @@ export async function searchNodes(
     tags: string[];
     created_at: string;
     score: number;
+    access_count: number;
+    last_accessed: string | null;
     links: { id: string; name: string; type: string; label: string | null }[];
   }[];
 }> {
   const vector = await embed(query, env);
+
   const similarity = sql<number>`1 - (${cosineDistance(nodes.embedding, vector)})`;
 
   const conditions = [];
   if (type) conditions.push(eq(nodes.type, type));
 
+  // Query with cosine similarity, compute strength boost in JS after
   const rows = await db
     .select({
       id: nodes.id,
@@ -135,14 +139,36 @@ export async function searchNodes(
       name: nodes.name,
       metadata: nodes.metadata,
       createdAt: nodes.createdAt,
-      score: similarity,
+      cosineScore: similarity,
+      accessCount: nodes.accessCount,
+      lastAccessed: nodes.lastAccessed,
     })
     .from(nodes)
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(cosineDistance(nodes.embedding, vector))
-    .limit(limit);
+    .limit(limit * 2); // fetch extra to allow reranking
 
-  const results = await Promise.all(rows.map(async (r) => {
+  // Compute blended score in JS
+  const maxCount = Math.max(...rows.map(r => r.accessCount), 0);
+  const maxLog = Math.log2(maxCount + 1) || 1;
+  const now = Date.now();
+
+  const scored = rows.map(r => {
+    const daysSince = r.lastAccessed
+      ? (now - r.lastAccessed.getTime()) / 86400000
+      : (now - r.createdAt.getTime()) / 86400000;
+    const recency = 1 / (1 + daysSince / 30);
+    const strength = maxCount > 0
+      ? (Math.log2(r.accessCount + 1) / maxLog) * recency
+      : 0;
+    return { ...r, score: 0.9 * r.cosineScore + 0.1 * strength };
+  });
+
+  // Re-sort by blended score and take the requested limit
+  scored.sort((a, b) => b.score - a.score);
+  const topRows = scored.slice(0, limit);
+
+  const results = await Promise.all(topRows.map(async (r) => {
     const tagRows = await db
       .select({ tagName: nodeTags.tagName })
       .from(nodeTags)
@@ -191,11 +217,26 @@ export async function searchNodes(
       tags: nodeTagNames,
       created_at: r.createdAt.toISOString(),
       score: r.score,
+      access_count: r.accessCount,
+      last_accessed: r.lastAccessed?.toISOString() ?? null,
       links,
     };
   }));
 
-  return { results: results.filter((r): r is NonNullable<typeof r> => r !== null) };
+  const filteredResults = results.filter((r): r is NonNullable<typeof r> => r !== null);
+
+  // Bump access count for returned nodes (fire-and-forget)
+  const returnedIds = filteredResults.map(r => r.id);
+  if (returnedIds.length > 0) {
+    await db.update(nodes)
+      .set({
+        accessCount: sql`${nodes.accessCount} + 1`,
+        lastAccessed: sql`NOW()`,
+      })
+      .where(inArray(nodes.id, returnedIds));
+  }
+
+  return { results: filteredResults };
 }
 
 export async function updateNode(
@@ -356,6 +397,8 @@ export async function weeklyReview(
   period: { start: string; end: string };
   new_nodes: { type: string; name: string; created_at: string }[];
   unresolved_actions: { id: string; name: string; priority: string; due_date: string | null }[];
+  most_accessed: { id: string; name: string; type: string; access_count: number }[];
+  forgotten: { id: string; name: string; type: string; access_count: number; last_accessed: string | null }[];
   stats: { total_nodes: number; nodes_by_type: Record<string, number>; total_links: number };
 }> {
   const now = new Date();
@@ -383,6 +426,34 @@ export async function weeklyReview(
       sql`(${nodes.metadata}->>'resolved')::boolean IS NOT TRUE`
     ));
 
+  const mostAccessed = await db
+    .select({
+      id: nodes.id,
+      name: nodes.name,
+      type: nodes.type,
+      accessCount: nodes.accessCount,
+    })
+    .from(nodes)
+    .where(sql`${nodes.lastAccessed} >= ${weekAgo.toISOString()}::timestamptz`)
+    .orderBy(sql`${nodes.accessCount} DESC`)
+    .limit(5);
+
+  const forgotten = await db
+    .select({
+      id: nodes.id,
+      name: nodes.name,
+      type: nodes.type,
+      accessCount: nodes.accessCount,
+      lastAccessed: nodes.lastAccessed,
+    })
+    .from(nodes)
+    .orderBy(
+      sql`${nodes.accessCount} ASC`,
+      sql`${nodes.lastAccessed} ASC NULLS FIRST`,
+      sql`${nodes.createdAt} ASC`
+    )
+    .limit(5);
+
   const stats = await getStats(db);
 
   return {
@@ -404,10 +475,82 @@ export async function weeklyReview(
         due_date: (meta.due_date as string) ?? null,
       };
     }),
+    most_accessed: mostAccessed.map(n => ({
+      id: n.id,
+      name: n.name,
+      type: n.type,
+      access_count: n.accessCount,
+    })),
+    forgotten: forgotten.map(n => ({
+      id: n.id,
+      name: n.name,
+      type: n.type,
+      access_count: n.accessCount,
+      last_accessed: n.lastAccessed?.toISOString() ?? null,
+    })),
     stats: {
       total_nodes: stats.total_nodes,
       nodes_by_type: stats.nodes_by_type,
       total_links: stats.total_links,
     },
   };
+}
+
+export async function forgottenNodes(
+  type: string | null,
+  limit: number,
+  db: Database
+): Promise<{
+  results: {
+    id: string;
+    type: string;
+    name: string;
+    metadata: Record<string, unknown>;
+    tags: string[];
+    created_at: string;
+    access_count: number;
+    last_accessed: string | null;
+  }[];
+}> {
+  const conditions = [];
+  if (type) conditions.push(eq(nodes.type, type));
+
+  const rows = await db
+    .select({
+      id: nodes.id,
+      type: nodes.type,
+      name: nodes.name,
+      metadata: nodes.metadata,
+      createdAt: nodes.createdAt,
+      accessCount: nodes.accessCount,
+      lastAccessed: nodes.lastAccessed,
+    })
+    .from(nodes)
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .orderBy(
+      sql`${nodes.accessCount} ASC`,
+      sql`${nodes.lastAccessed} ASC NULLS FIRST`,
+      sql`${nodes.createdAt} ASC`
+    )
+    .limit(limit);
+
+  const results = await Promise.all(rows.map(async (r) => {
+    const tagRows = await db
+      .select({ tagName: nodeTags.tagName })
+      .from(nodeTags)
+      .where(eq(nodeTags.nodeId, r.id));
+
+    return {
+      id: r.id,
+      type: r.type,
+      name: r.name,
+      metadata: r.metadata as Record<string, unknown>,
+      tags: tagRows.map(t => t.tagName),
+      created_at: r.createdAt.toISOString(),
+      access_count: r.accessCount,
+      last_accessed: r.lastAccessed?.toISOString() ?? null,
+    };
+  }));
+
+  return { results };
 }
