@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createDb } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
-import { createNode, searchNodes, updateNode, deleteNode, getStats, linkManager } from "./nodes.js";
+import { createNode, searchNodes, updateNode, deleteNode, getStats, linkManager, weeklyReview } from "./nodes.js";
 
 export function createMcpBrainServer(env: Env) {
   const server = new McpServer({ name: "mcp-brain", version: "1.0.0" });
@@ -147,7 +147,8 @@ export function createMcpBrainServer(env: Env) {
     "Generate a weekly summary: recent nodes, unresolved actions, and brain stats. Use when the user asks for a review or wants to reflect on their week.",
     {},
     async () => {
-      return { content: [{ type: "text", text: JSON.stringify({ message: "Weekly review not yet implemented" }) }] };
+      const result = await weeklyReview(db, env);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
 

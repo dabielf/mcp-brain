@@ -348,3 +348,66 @@ export async function linkManager(
 
   return { ok: true, action, node_a: nodeAId, node_b: nodeBId };
 }
+
+export async function weeklyReview(
+  db: Database,
+  env: Env
+): Promise<{
+  period: { start: string; end: string };
+  new_nodes: { type: string; name: string; created_at: string }[];
+  unresolved_actions: { id: string; name: string; priority: string; due_date: string | null }[];
+  stats: { total_nodes: number; nodes_by_type: Record<string, number>; total_links: number };
+}> {
+  const now = new Date();
+  const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+  const recentNodes = await db
+    .select({
+      type: nodes.type,
+      name: nodes.name,
+      createdAt: nodes.createdAt,
+    })
+    .from(nodes)
+    .where(sql`${nodes.createdAt} >= ${weekAgo.toISOString()}::timestamptz`)
+    .orderBy(nodes.createdAt);
+
+  const unresolvedActions = await db
+    .select({
+      id: nodes.id,
+      name: nodes.name,
+      metadata: nodes.metadata,
+    })
+    .from(nodes)
+    .where(and(
+      eq(nodes.type, "action"),
+      sql`(${nodes.metadata}->>'resolved')::boolean IS NOT TRUE`
+    ));
+
+  const stats = await getStats(db);
+
+  return {
+    period: {
+      start: weekAgo.toISOString().split("T")[0]!,
+      end: now.toISOString().split("T")[0]!,
+    },
+    new_nodes: recentNodes.map(n => ({
+      type: n.type,
+      name: n.name,
+      created_at: n.createdAt.toISOString(),
+    })),
+    unresolved_actions: unresolvedActions.map(a => {
+      const meta = a.metadata as Record<string, unknown>;
+      return {
+        id: a.id,
+        name: a.name,
+        priority: (meta.priority as string) ?? "medium",
+        due_date: (meta.due_date as string) ?? null,
+      };
+    }),
+    stats: {
+      total_nodes: stats.total_nodes,
+      nodes_by_type: stats.nodes_by_type,
+      total_links: stats.total_links,
+    },
+  };
+}
