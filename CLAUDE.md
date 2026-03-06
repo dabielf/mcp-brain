@@ -1,0 +1,66 @@
+# MCP Brain
+
+Personal second-brain on Cloudflare Workers. Everything is a node in a graph — thoughts, actions, people, books, bookmarks, and any future type. Nodes auto-link semantically, dedup intelligently, and are searchable via MCP.
+
+## Stack
+
+- **Runtime:** Cloudflare Workers (TypeScript)
+- **DB:** Supabase Postgres + pgvector (Drizzle ORM + postgres.js)
+- **AI:** Workers AI — BGE-M3 (embeddings), gpt-oss-20b (dedup LLM), QWQ-32B (synthesis)
+- **MCP:** `@modelcontextprotocol/sdk` + `agents`
+
+## Structure
+
+- `src/index.ts` — entry point: OAuth provider, MCP handler
+- `src/mcp.ts` — MCP server with 11 tools
+- `src/nodes.ts` — node CRUD, auto-linking, search, stats, weekly review
+- `src/types.ts` — node type CRUD
+- `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
+- `src/validation.ts` — metadata schema validation
+- `src/ai.ts` — AI model calls: embed, synthesize
+- `src/auth.ts` — authentication helpers
+- `src/schema.ts` — Drizzle schema (5 tables with pgvector, prefixed mb_)
+- `src/database.ts` — Supabase connection
+- `src/env.ts` — Env interface, constants
+
+## Key Patterns
+
+- All AI model calls use `env.AI.run("@cf/..." as any, { messages })` with eslint-disable
+- Response parsing handles both `response.response` and `response.choices` formats
+- Embeddings stored as `vector(1024)` columns with HNSW indexes
+- Similarity = `1 - cosineDistance()` (pgvector `<=>` returns distance 0-2)
+- 3-tier dedup: exact match → cosine >0.85 auto-merge → 0.5-0.85 LLM confirm → create new
+- No classifier — the AI assistant decides what nodes/types to create
+- NodeType schemas validate metadata on create/update (extra fields always allowed)
+- Auto-linking: new nodes are semantically compared to existing nodes (0.5-0.92 range)
+- `drizzle-kit push` doesn't work with Supabase pooler — use raw SQL via postgres.js
+- All table names prefixed with `mb_` for Supabase readability
+
+## Schema (5 tables)
+
+- `mb_node_types` — name (PK), description, schema (jsonb), embedding
+- `mb_nodes` — id (uuid PK), type (FK), name, metadata (jsonb), embedding
+- `mb_node_links` — node_a_id + node_b_id (composite PK), label, metadata (jsonb)
+- `mb_tags` — name (PK), embedding
+- `mb_node_tags` — node_id + tag_name (composite PK)
+
+## MCP Tools (11)
+
+Type management: create_type, list_types, update_type, delete_type
+Node CRUD: create_node, search_nodes, update_node, delete_node
+Graph: link_manager
+Utilities: get_stats, weekly_review
+
+## Bindings (Env)
+
+`AI`, `OAUTH_KV`, `SUPABASE_DB_URL` (secret), `BRAIN_API_KEY` (secret)
+
+## Commands
+
+- `npm run dev` — local dev
+- `npm run deploy` — deploy to Cloudflare
+- `npm run typecheck` — tsc --noEmit
+
+## Auth
+
+All endpoints require OAuth or `Authorization: Bearer <BRAIN_API_KEY>`.
