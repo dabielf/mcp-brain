@@ -447,3 +447,62 @@ export async function weeklyReview(
     },
   };
 }
+
+export async function forgottenNodes(
+  type: string | null,
+  limit: number,
+  db: Database
+): Promise<{
+  results: {
+    id: string;
+    type: string;
+    name: string;
+    metadata: Record<string, unknown>;
+    tags: string[];
+    created_at: string;
+    access_count: number;
+    last_accessed: string | null;
+  }[];
+}> {
+  const conditions = [];
+  if (type) conditions.push(eq(nodes.type, type));
+
+  const rows = await db
+    .select({
+      id: nodes.id,
+      type: nodes.type,
+      name: nodes.name,
+      metadata: nodes.metadata,
+      createdAt: nodes.createdAt,
+      accessCount: nodes.accessCount,
+      lastAccessed: nodes.lastAccessed,
+    })
+    .from(nodes)
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .orderBy(
+      sql`${nodes.accessCount} ASC`,
+      sql`${nodes.lastAccessed} ASC NULLS FIRST`,
+      sql`${nodes.createdAt} ASC`
+    )
+    .limit(limit);
+
+  const results = await Promise.all(rows.map(async (r) => {
+    const tagRows = await db
+      .select({ tagName: nodeTags.tagName })
+      .from(nodeTags)
+      .where(eq(nodeTags.nodeId, r.id));
+
+    return {
+      id: r.id,
+      type: r.type,
+      name: r.name,
+      metadata: r.metadata as Record<string, unknown>,
+      tags: tagRows.map(t => t.tagName),
+      created_at: r.createdAt.toISOString(),
+      access_count: r.accessCount,
+      last_accessed: r.lastAccessed?.toISOString() ?? null,
+    };
+  }));
+
+  return { results };
+}
