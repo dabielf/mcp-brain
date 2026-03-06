@@ -75,6 +75,7 @@ export async function createNode(
         nodeBId: r.id,
         label: null,
         metadata: {},
+        score: r.score,
         createdAt: new Date(),
       }).onConflictDoNothing();
 
@@ -354,21 +355,33 @@ export async function linkManager(
   nodeBId: string,
   label: string | null,
   metadata: Record<string, unknown>,
-  db: Database
-): Promise<{ ok: true; action: string; node_a: string; node_b: string }> {
-  const [nodeA] = await db.select({ id: nodes.id }).from(nodes).where(eq(nodes.id, nodeAId));
-  const [nodeB] = await db.select({ id: nodes.id }).from(nodes).where(eq(nodes.id, nodeBId));
+  db: Database,
+  env: Env
+): Promise<{ ok: true; action: string; node_a: string; node_b: string; score?: number }> {
+  const [nodeA] = await db.select({ id: nodes.id, embedding: nodes.embedding }).from(nodes).where(eq(nodes.id, nodeAId));
+  const [nodeB] = await db.select({ id: nodes.id, embedding: nodes.embedding }).from(nodes).where(eq(nodes.id, nodeBId));
   if (!nodeA) throw new Error(`Node ${nodeAId} not found`);
   if (!nodeB) throw new Error(`Node ${nodeBId} not found`);
 
   if (action === "link") {
+    let score = 0.5;
+    if (nodeA.embedding && nodeB.embedding) {
+      const [row] = await db.select({
+        score: sql<number>`1 - (${cosineDistance(nodes.embedding, nodeB.embedding)})`,
+      }).from(nodes).where(eq(nodes.id, nodeAId));
+      if (row) score = row.score;
+    }
+
     await db.insert(nodeLinks).values({
       nodeAId,
       nodeBId,
       label,
       metadata,
+      score,
       createdAt: new Date(),
     }).onConflictDoNothing();
+
+    return { ok: true, action, node_a: nodeAId, node_b: nodeBId, score };
   } else {
     await db.delete(nodeLinks).where(and(
       eq(nodeLinks.nodeAId, nodeAId),
@@ -378,9 +391,8 @@ export async function linkManager(
       eq(nodeLinks.nodeAId, nodeBId),
       eq(nodeLinks.nodeBId, nodeAId),
     ));
+    return { ok: true, action, node_a: nodeAId, node_b: nodeBId };
   }
-
-  return { ok: true, action, node_a: nodeAId, node_b: nodeBId };
 }
 
 export async function weeklyReview(

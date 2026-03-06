@@ -129,7 +129,7 @@ export function createMcpBrainServer(env: Env) {
       metadata: z.record(z.string(), z.unknown()).default({}).describe("Optional metadata on the link"),
     },
     async ({ action, node_a_id, node_b_id, label, metadata }) => {
-      const result = await linkManager(action, node_a_id, node_b_id, label ?? null, metadata as Record<string, unknown>, db);
+      const result = await linkManager(action, node_a_id, node_b_id, label ?? null, metadata as Record<string, unknown>, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
