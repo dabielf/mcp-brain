@@ -119,11 +119,29 @@ export async function searchNodes(
     tags: string[];
     created_at: string;
     score: number;
+    access_count: number;
+    last_accessed: string | null;
     links: { id: string; name: string; type: string; label: string | null }[];
   }[];
 }> {
   const vector = await embed(query, env);
-  const similarity = sql<number>`1 - (${cosineDistance(nodes.embedding, vector)})`;
+
+  // Get max access count for normalization
+  const [maxRow] = await db
+    .select({ maxCount: sql<number>`COALESCE(MAX(${nodes.accessCount}), 0)` })
+    .from(nodes);
+  const maxCount = Number(maxRow?.maxCount ?? 0);
+  const maxLog = Math.log2(maxCount + 1) || 1;
+
+  // Build strength expression
+  const strength = maxCount > 0
+    ? sql<number>`(
+        LOG(2.0, ${nodes.accessCount}::float + 1) / ${maxLog}
+        * (1.0 / (1.0 + EXTRACT(EPOCH FROM (NOW() - COALESCE(${nodes.lastAccessed}, ${nodes.createdAt}))) / 86400.0 / 30.0))
+      )`
+    : sql<number>`0`;
+
+  const blendedScore = sql<number>`0.9 * (1 - (${cosineDistance(nodes.embedding, vector)})) + 0.1 * ${strength}`;
 
   const conditions = [];
   if (type) conditions.push(eq(nodes.type, type));
@@ -135,11 +153,13 @@ export async function searchNodes(
       name: nodes.name,
       metadata: nodes.metadata,
       createdAt: nodes.createdAt,
-      score: similarity,
+      score: blendedScore,
+      accessCount: nodes.accessCount,
+      lastAccessed: nodes.lastAccessed,
     })
     .from(nodes)
     .where(conditions.length > 0 ? and(...conditions) : undefined)
-    .orderBy(cosineDistance(nodes.embedding, vector))
+    .orderBy(sql`${blendedScore} DESC`)
     .limit(limit);
 
   const results = await Promise.all(rows.map(async (r) => {
@@ -191,11 +211,27 @@ export async function searchNodes(
       tags: nodeTagNames,
       created_at: r.createdAt.toISOString(),
       score: r.score,
+      access_count: r.accessCount,
+      last_accessed: r.lastAccessed?.toISOString() ?? null,
       links,
     };
   }));
 
-  return { results: results.filter((r): r is NonNullable<typeof r> => r !== null) };
+  const filteredResults = results.filter((r): r is NonNullable<typeof r> => r !== null);
+
+  // Bump access count for returned nodes (fire-and-forget)
+  const returnedIds = filteredResults.map(r => r.id);
+  if (returnedIds.length > 0) {
+    db.update(nodes)
+      .set({
+        accessCount: sql`${nodes.accessCount} + 1`,
+        lastAccessed: sql`NOW()`,
+      })
+      .where(inArray(nodes.id, returnedIds))
+      .then(() => {}, () => {}); // fire-and-forget
+  }
+
+  return { results: filteredResults };
 }
 
 export async function updateNode(
