@@ -2,7 +2,7 @@ import { pgTable, text, uuid, jsonb, index, timestamp, primaryKey } from "drizzl
 import { vector } from "drizzle-orm/pg-core";
 
 export const nodeTypes = pgTable(
-  "node_types",
+  "mb_node_types",
   {
     name: text("name").primaryKey(),
     description: text("description").notNull(),
@@ -11,12 +11,12 @@ export const nodeTypes = pgTable(
     embedding: vector("embedding", { dimensions: 1024 }),
   },
   (table) => [
-    index("node_types_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
+    index("mb_node_types_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
   ]
 );
 
 export const nodes = pgTable(
-  "nodes",
+  "mb_nodes",
   {
     id: uuid("id").primaryKey(),
     type: text("type").notNull().references(() => nodeTypes.name),
@@ -26,14 +26,14 @@ export const nodes = pgTable(
     embedding: vector("embedding", { dimensions: 1024 }),
   },
   (table) => [
-    index("nodes_type_idx").on(table.type),
-    index("nodes_created_at_idx").on(table.createdAt),
-    index("nodes_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
+    index("mb_nodes_type_idx").on(table.type),
+    index("mb_nodes_created_at_idx").on(table.createdAt),
+    index("mb_nodes_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
   ]
 );
 
 export const nodeLinks = pgTable(
-  "node_links",
+  "mb_node_links",
   {
     nodeAId: uuid("node_a_id").notNull().references(() => nodes.id),
     nodeBId: uuid("node_b_id").notNull().references(() => nodes.id),
@@ -43,25 +43,25 @@ export const nodeLinks = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.nodeAId, table.nodeBId] }),
-    index("node_links_a_idx").on(table.nodeAId),
-    index("node_links_b_idx").on(table.nodeBId),
+    index("mb_node_links_a_idx").on(table.nodeAId),
+    index("mb_node_links_b_idx").on(table.nodeBId),
   ]
 );
 
 export const tags = pgTable(
-  "tags",
+  "mb_tags",
   {
     name: text("name").primaryKey(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     embedding: vector("embedding", { dimensions: 1024 }),
   },
   (table) => [
-    index("tags_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
+    index("mb_tags_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
   ]
 );
 
 export const nodeTags = pgTable(
-  "node_tags",
+  "mb_node_tags",
   {
     nodeId: uuid("node_id").notNull().references(() => nodes.id),
     tagName: text("tag_name").notNull().references(() => tags.name),
