@@ -222,13 +222,12 @@ export async function searchNodes(
   // Bump access count for returned nodes (fire-and-forget)
   const returnedIds = filteredResults.map(r => r.id);
   if (returnedIds.length > 0) {
-    db.update(nodes)
+    await db.update(nodes)
       .set({
         accessCount: sql`${nodes.accessCount} + 1`,
         lastAccessed: sql`NOW()`,
       })
-      .where(inArray(nodes.id, returnedIds))
-      .then(() => {}, () => {}); // fire-and-forget
+      .where(inArray(nodes.id, returnedIds));
   }
 
   return { results: filteredResults };
