@@ -1,4 +1,4 @@
-import { pgTable, text, uuid, jsonb, index, timestamp, primaryKey, integer } from "drizzle-orm/pg-core";
+import { pgTable, text, uuid, jsonb, index, timestamp, primaryKey, integer, real } from "drizzle-orm/pg-core";
 import { vector } from "drizzle-orm/pg-core";
 
 export const nodeTypes = pgTable(
@@ -41,11 +41,13 @@ export const nodeLinks = pgTable(
     label: text("label"),
     metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    score: real("score").notNull().default(0.5),
   },
   (table) => [
     primaryKey({ columns: [table.nodeAId, table.nodeBId] }),
     index("mb_node_links_a_idx").on(table.nodeAId),
     index("mb_node_links_b_idx").on(table.nodeBId),
+    index("mb_node_links_score_idx").on(table.score),
   ]
 );
 
@@ -71,3 +73,8 @@ export const nodeTags = pgTable(
     primaryKey({ columns: [table.nodeId, table.tagName] }),
   ]
 );
+
+export const settings = pgTable("mb_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").$type<unknown>().notNull(),
+});
