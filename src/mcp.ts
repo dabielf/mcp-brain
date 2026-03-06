@@ -79,15 +79,16 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "search_nodes",
-    "Search the user's personal knowledge graph. Use whenever the user asks about their own ideas, projects, people they know, tasks, saved links, books, or anything they may have previously recorded. Semantic search — works with natural language in French and English. Results include linked nodes (related ideas, people, actions) so you get full context in one call — always read the links to give richer answers.",
+    "Search the user's personal knowledge graph. Use whenever the user asks about their own ideas, projects, people they know, tasks, saved links, books, or anything they may have previously recorded. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect to other nodes.",
     {
       query: z.string().describe("Search query (works in French and English)"),
       type: z.string().optional().describe("Filter by node type"),
       tags: z.array(z.string()).optional().describe("Filter by tags (returns nodes that have at least one of these tags)"),
       limit: z.coerce.number().min(1).max(50).default(10).describe("Max results"),
+      include_links: z.boolean().default(false).describe("Include linked nodes in results (default: false for faster, lighter responses)"),
     },
-    async ({ query, type, tags, limit }) => {
-      const result = await searchNodes(query, type ?? null, tags ?? null, limit, db, env);
+    async ({ query, type, tags, limit, include_links }) => {
+      const result = await searchNodes(query, type ?? null, tags ?? null, limit, include_links, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );

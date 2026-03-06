@@ -98,6 +98,7 @@ export async function searchNodes(
   type: string | null,
   tagFilter: string[] | null,
   limit: number,
+  includeLinks: boolean,
   db: Database,
   env: Env
 ): Promise<{
@@ -110,7 +111,7 @@ export async function searchNodes(
     score: number;
     access_count: number;
     last_accessed: string | null;
-    links: { id: string; type: string; label: string | null; summary: string }[];
+    links: { id: string; type: string; label: string | null; summary: string; score: number }[];
   }[];
 }> {
   const vector = await embed(query, env);
@@ -167,46 +168,59 @@ export async function searchNodes(
       if (!tagFilter.some(t => nodeTagNames.includes(t))) return null;
     }
 
-    const linkedA = await db
-      .select({ id: nodeLinks.nodeBId, label: nodeLinks.label })
-      .from(nodeLinks)
-      .where(eq(nodeLinks.nodeAId, r.id));
+    const links: { id: string; type: string; label: string | null; summary: string; score: number }[] = [];
 
-    const linkedB = await db
-      .select({ id: nodeLinks.nodeAId, label: nodeLinks.label })
-      .from(nodeLinks)
-      .where(eq(nodeLinks.nodeBId, r.id));
+    if (includeLinks) {
+      const linkedA = await db
+        .select({ id: nodeLinks.nodeBId, label: nodeLinks.label, score: nodeLinks.score })
+        .from(nodeLinks)
+        .where(eq(nodeLinks.nodeAId, r.id));
 
-    const linkedIds = [...linkedA, ...linkedB];
-    const links: { id: string; type: string; label: string | null; summary: string }[] = [];
+      const linkedB = await db
+        .select({ id: nodeLinks.nodeAId, label: nodeLinks.label, score: nodeLinks.score })
+        .from(nodeLinks)
+        .where(eq(nodeLinks.nodeBId, r.id));
 
-    if (linkedIds.length > 0) {
-      const linkedNodes = await db
-        .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
-        .from(nodes)
-        .where(inArray(nodes.id, linkedIds.map(l => l.id)));
+      const linkedIds = [...linkedA, ...linkedB];
+      // Sort by score descending
+      linkedIds.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+      // Cap at 10; if more than 10, filter out those below 0.4
+      const cappedLinks = linkedIds.length > 10
+        ? linkedIds.filter(l => (l.score ?? 0) >= 0.4).slice(0, 10)
+        : linkedIds;
 
-      // Batch-fetch type schemas for primary field lookup
-      const linkedTypes = [...new Set(linkedNodes.map(n => n.type))];
-      const typeRows = await db
-        .select({ name: nodeTypes.name, schema: nodeTypes.schema })
-        .from(nodeTypes)
-        .where(inArray(nodeTypes.name, linkedTypes));
-      const typeSchemas = Object.fromEntries(typeRows.map(t => [t.name, t.schema as Record<string, unknown>]));
+      if (cappedLinks.length > 0) {
+        const linkedNodes = await db
+          .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+          .from(nodes)
+          .where(inArray(nodes.id, cappedLinks.map(l => l.id)));
 
-      for (const ln of linkedNodes) {
-        const linkInfo = linkedIds.find(l => l.id === ln.id);
-        const schema = typeSchemas[ln.type] ?? {};
-        const primary = getPrimaryField(schema);
-        const meta = ln.metadata as Record<string, unknown>;
-        const primaryVal = primary ? String(meta[primary] ?? "") : JSON.stringify(meta);
-        const summary = primaryVal.length > 100 ? primaryVal.slice(0, 100) + "..." : primaryVal;
-        links.push({
-          id: ln.id,
-          type: ln.type,
-          label: linkInfo?.label ?? null,
-          summary,
-        });
+        // Batch-fetch type schemas for primary field lookup
+        const linkedTypes = [...new Set(linkedNodes.map(n => n.type))];
+        const typeRows = await db
+          .select({ name: nodeTypes.name, schema: nodeTypes.schema })
+          .from(nodeTypes)
+          .where(inArray(nodeTypes.name, linkedTypes));
+        const typeSchemas = Object.fromEntries(typeRows.map(t => [t.name, t.schema as Record<string, unknown>]));
+
+        for (const ln of linkedNodes) {
+          const linkInfo = cappedLinks.find(l => l.id === ln.id);
+          const schema = typeSchemas[ln.type] ?? {};
+          const primary = getPrimaryField(schema);
+          const meta = ln.metadata as Record<string, unknown>;
+          const primaryVal = primary ? String(meta[primary] ?? "") : JSON.stringify(meta);
+          const summary = primaryVal.length > 100 ? primaryVal.slice(0, 100) + "..." : primaryVal;
+          links.push({
+            id: ln.id,
+            type: ln.type,
+            label: linkInfo?.label ?? null,
+            summary,
+            score: linkInfo?.score ?? 0,
+          });
+        }
+
+        // Re-sort by score descending
+        links.sort((a, b) => b.score - a.score);
       }
     }
 
