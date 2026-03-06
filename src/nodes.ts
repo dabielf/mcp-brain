@@ -4,13 +4,12 @@ import type { Env } from "./env.js";
 import { AUTO_LINK_MIN, AUTO_LINK_MAX } from "./env.js";
 import { embed, synthesizeConnections } from "./ai.js";
 import { resolveNode, resolveTag } from "./dedup.js";
-import { validateMetadata } from "./validation.js";
+import { validateMetadata, getPrimaryField, buildEmbedText } from "./validation.js";
 import { nodes, nodeTypes, nodeLinks, tags, nodeTags } from "./schema.js";
 import type { Database } from "./database.js";
 
 export async function createNode(
   type: string,
-  name: string,
   metadata: Record<string, unknown>,
   tagNames: string[],
   db: Database,
@@ -18,11 +17,10 @@ export async function createNode(
 ): Promise<{
   id: string;
   type: string;
-  name: string;
   metadata: Record<string, unknown>;
   created: boolean;
   tags: string[];
-  links: { id: string; name: string; synthesis: string | null }[];
+  links: { id: string; synthesis: string | null }[];
 }> {
   const [typeRow] = await db
     .select({ name: nodeTypes.name, schema: nodeTypes.schema })
@@ -39,7 +37,7 @@ export async function createNode(
     metadata = validation.withDefaults;
   }
 
-  const result = await resolveNode({ type, name, metadata }, db, env);
+  const result = await resolveNode({ type, metadata }, schema, db, env);
 
   const resolvedTags: string[] = [];
   for (const tag of tagNames) {
@@ -50,17 +48,20 @@ export async function createNode(
       .onConflictDoNothing();
   }
 
-  const autoLinks: { id: string; name: string; synthesis: string | null }[] = [];
+  const primaryField = getPrimaryField(schema);
+  const nodeLabel = primaryField ? String(metadata[primaryField] ?? "") : JSON.stringify(metadata);
+
+  const autoLinks: { id: string; synthesis: string | null }[] = [];
   if (result.created) {
-    const metaSummary = Object.entries(metadata).map(([k, v]) => `${k}: ${v}`).join(", ");
-    const embedText = `${type}: ${name}${metaSummary ? `. ${metaSummary}` : ""}`;
+    const embedText = buildEmbedText(type, metadata, schema);
     const vector = await embed(embedText, env);
 
     const similarity = sql<number>`1 - (${cosineDistance(nodes.embedding, vector)})`;
     const related = await db
       .select({
         id: nodes.id,
-        name: nodes.name,
+        type: nodes.type,
+        metadata: nodes.metadata,
         score: similarity,
       })
       .from(nodes)
@@ -71,9 +72,16 @@ export async function createNode(
     const toLink = related.filter(r => r.score >= AUTO_LINK_MIN && r.score < AUTO_LINK_MAX);
 
     if (toLink.length > 0) {
+      // For synthesis, derive labels from primary fields of related nodes
+      const relatedWithLabels = toLink.map(r => {
+        const rMeta = r.metadata as Record<string, unknown>;
+        const rLabel = primaryField ? String(rMeta[primaryField] ?? "") : JSON.stringify(rMeta);
+        return { id: r.id, name: rLabel };
+      });
+
       const syntheses = await synthesizeConnections(
-        `${name}: ${metaSummary || name}`,
-        toLink.map(r => ({ id: r.id, name: r.name })),
+        nodeLabel,
+        relatedWithLabels,
         env
       );
 
@@ -87,7 +95,7 @@ export async function createNode(
           createdAt: new Date(),
         }).onConflictDoNothing();
 
-        autoLinks.push({ id: r.id, name: r.name, synthesis });
+        autoLinks.push({ id: r.id, synthesis });
       }
     }
   }
@@ -95,8 +103,7 @@ export async function createNode(
   return {
     id: result.id,
     type: result.type,
-    name: result.name,
-    metadata,
+    metadata: result.metadata,
     created: result.created,
     tags: resolvedTags,
     links: autoLinks,
@@ -114,14 +121,13 @@ export async function searchNodes(
   results: {
     id: string;
     type: string;
-    name: string;
     metadata: Record<string, unknown>;
     tags: string[];
     created_at: string;
     score: number;
     access_count: number;
     last_accessed: string | null;
-    links: { id: string; name: string; type: string; label: string | null }[];
+    links: { id: string; type: string; label: string | null }[];
   }[];
 }> {
   const vector = await embed(query, env);
@@ -136,7 +142,6 @@ export async function searchNodes(
     .select({
       id: nodes.id,
       type: nodes.type,
-      name: nodes.name,
       metadata: nodes.metadata,
       createdAt: nodes.createdAt,
       cosineScore: similarity,
@@ -190,11 +195,11 @@ export async function searchNodes(
       .where(eq(nodeLinks.nodeBId, r.id));
 
     const linkedIds = [...linkedA, ...linkedB];
-    const links: { id: string; name: string; type: string; label: string | null }[] = [];
+    const links: { id: string; type: string; label: string | null }[] = [];
 
     if (linkedIds.length > 0) {
       const linkedNodes = await db
-        .select({ id: nodes.id, name: nodes.name, type: nodes.type })
+        .select({ id: nodes.id, type: nodes.type })
         .from(nodes)
         .where(inArray(nodes.id, linkedIds.map(l => l.id)));
 
@@ -202,7 +207,6 @@ export async function searchNodes(
         const linkInfo = linkedIds.find(l => l.id === ln.id);
         links.push({
           id: ln.id,
-          name: ln.name,
           type: ln.type,
           label: linkInfo?.label ?? null,
         });
@@ -212,7 +216,6 @@ export async function searchNodes(
     return {
       id: r.id,
       type: r.type,
-      name: r.name,
       metadata: r.metadata as Record<string, unknown>,
       tags: nodeTagNames,
       created_at: r.createdAt.toISOString(),
@@ -241,19 +244,17 @@ export async function searchNodes(
 
 export async function updateNode(
   nodeId: string,
-  name: string | null,
   metadata: Record<string, unknown> | null,
   tagNames: string[] | null,
   db: Database,
   env: Env
-): Promise<{ ok: true; id: string; name: string; metadata: Record<string, unknown>; tags: string[] }> {
+): Promise<{ ok: true; id: string; metadata: Record<string, unknown>; tags: string[] }> {
   const [existing] = await db
-    .select({ id: nodes.id, type: nodes.type, name: nodes.name, metadata: nodes.metadata })
+    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
     .from(nodes)
     .where(eq(nodes.id, nodeId));
   if (!existing) throw new Error("Node not found");
 
-  const newName = name ?? existing.name;
   const newMetadata = metadata
     ? { ...(existing.metadata as Record<string, unknown>), ...metadata }
     : (existing.metadata as Record<string, unknown>);
@@ -263,22 +264,18 @@ export async function updateNode(
     .from(nodeTypes)
     .where(eq(nodeTypes.name, existing.type));
 
-  if (typeRow) {
-    const schema = typeRow.schema as Record<string, unknown>;
-    if (Object.keys(schema).length > 0) {
-      const validation = validateMetadata(newMetadata, schema);
-      if (!validation.valid) {
-        throw new Error(`Metadata validation failed: ${validation.errors.join("; ")}`);
-      }
+  const schema = (typeRow?.schema as Record<string, unknown>) ?? {};
+  if (Object.keys(schema).length > 0) {
+    const validation = validateMetadata(newMetadata, schema);
+    if (!validation.valid) {
+      throw new Error(`Metadata validation failed: ${validation.errors.join("; ")}`);
     }
   }
 
-  const metaSummary = Object.entries(newMetadata).map(([k, v]) => `${k}: ${v}`).join(", ");
-  const embedText = `${existing.type}: ${newName}${metaSummary ? `. ${metaSummary}` : ""}`;
+  const embedText = buildEmbedText(existing.type, newMetadata, schema);
   const vector = await embed(embedText, env);
 
   await db.update(nodes).set({
-    ...(name ? { name: newName } : {}),
     ...(metadata ? { metadata: newMetadata } : {}),
     embedding: vector,
   }).where(eq(nodes.id, nodeId));
@@ -301,15 +298,15 @@ export async function updateNode(
     resolvedTags = tagRows.map(t => t.tagName);
   }
 
-  return { ok: true, id: nodeId, name: newName, metadata: newMetadata, tags: resolvedTags };
+  return { ok: true, id: nodeId, metadata: newMetadata, tags: resolvedTags };
 }
 
 export async function deleteNode(
   nodeId: string,
   db: Database
-): Promise<{ ok: true; node_id: string; deleted_name: string; deleted_type: string }> {
+): Promise<{ ok: true; node_id: string; deleted_type: string; deleted_metadata: Record<string, unknown> }> {
   const [existing] = await db
-    .select({ id: nodes.id, name: nodes.name, type: nodes.type })
+    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
     .from(nodes)
     .where(eq(nodes.id, nodeId));
   if (!existing) throw new Error("Node not found");
@@ -321,7 +318,7 @@ export async function deleteNode(
   await db.delete(nodeTags).where(eq(nodeTags.nodeId, nodeId));
   await db.delete(nodes).where(eq(nodes.id, nodeId));
 
-  return { ok: true, node_id: nodeId, deleted_name: existing.name, deleted_type: existing.type };
+  return { ok: true, node_id: nodeId, deleted_type: existing.type, deleted_metadata: existing.metadata as Record<string, unknown> };
 }
 
 export async function getStats(
@@ -395,10 +392,10 @@ export async function weeklyReview(
   env: Env
 ): Promise<{
   period: { start: string; end: string };
-  new_nodes: { type: string; name: string; created_at: string }[];
-  unresolved_actions: { id: string; name: string; priority: string; due_date: string | null }[];
-  most_accessed: { id: string; name: string; type: string; access_count: number }[];
-  forgotten: { id: string; name: string; type: string; access_count: number; last_accessed: string | null }[];
+  new_nodes: { type: string; metadata: Record<string, unknown>; created_at: string }[];
+  unresolved_actions: { id: string; metadata: Record<string, unknown>; priority: string; due_date: string | null }[];
+  most_accessed: { id: string; type: string; metadata: Record<string, unknown>; access_count: number }[];
+  forgotten: { id: string; type: string; metadata: Record<string, unknown>; access_count: number; last_accessed: string | null }[];
   stats: { total_nodes: number; nodes_by_type: Record<string, number>; total_links: number };
 }> {
   const now = new Date();
@@ -407,7 +404,7 @@ export async function weeklyReview(
   const recentNodes = await db
     .select({
       type: nodes.type,
-      name: nodes.name,
+      metadata: nodes.metadata,
       createdAt: nodes.createdAt,
     })
     .from(nodes)
@@ -417,7 +414,6 @@ export async function weeklyReview(
   const unresolvedActions = await db
     .select({
       id: nodes.id,
-      name: nodes.name,
       metadata: nodes.metadata,
     })
     .from(nodes)
@@ -429,8 +425,8 @@ export async function weeklyReview(
   const mostAccessed = await db
     .select({
       id: nodes.id,
-      name: nodes.name,
       type: nodes.type,
+      metadata: nodes.metadata,
       accessCount: nodes.accessCount,
     })
     .from(nodes)
@@ -441,8 +437,8 @@ export async function weeklyReview(
   const forgotten = await db
     .select({
       id: nodes.id,
-      name: nodes.name,
       type: nodes.type,
+      metadata: nodes.metadata,
       accessCount: nodes.accessCount,
       lastAccessed: nodes.lastAccessed,
     })
@@ -463,28 +459,28 @@ export async function weeklyReview(
     },
     new_nodes: recentNodes.map(n => ({
       type: n.type,
-      name: n.name,
+      metadata: n.metadata as Record<string, unknown>,
       created_at: n.createdAt.toISOString(),
     })),
     unresolved_actions: unresolvedActions.map(a => {
       const meta = a.metadata as Record<string, unknown>;
       return {
         id: a.id,
-        name: a.name,
+        metadata: meta,
         priority: (meta.priority as string) ?? "medium",
         due_date: (meta.due_date as string) ?? null,
       };
     }),
     most_accessed: mostAccessed.map(n => ({
       id: n.id,
-      name: n.name,
       type: n.type,
+      metadata: n.metadata as Record<string, unknown>,
       access_count: n.accessCount,
     })),
     forgotten: forgotten.map(n => ({
       id: n.id,
-      name: n.name,
       type: n.type,
+      metadata: n.metadata as Record<string, unknown>,
       access_count: n.accessCount,
       last_accessed: n.lastAccessed?.toISOString() ?? null,
     })),
@@ -504,7 +500,6 @@ export async function forgottenNodes(
   results: {
     id: string;
     type: string;
-    name: string;
     metadata: Record<string, unknown>;
     tags: string[];
     created_at: string;
@@ -519,7 +514,6 @@ export async function forgottenNodes(
     .select({
       id: nodes.id,
       type: nodes.type,
-      name: nodes.name,
       metadata: nodes.metadata,
       createdAt: nodes.createdAt,
       accessCount: nodes.accessCount,
@@ -543,7 +537,6 @@ export async function forgottenNodes(
     return {
       id: r.id,
       type: r.type,
-      name: r.name,
       metadata: r.metadata as Record<string, unknown>,
       tags: tagRows.map(t => t.tagName),
       created_at: r.createdAt.toISOString(),
