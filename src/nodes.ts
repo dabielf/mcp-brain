@@ -570,6 +570,78 @@ export async function forgottenNodes(
   return { results };
 }
 
+export async function exploreConnections(
+  nodeId: string,
+  sort: "strongest" | "weakest",
+  minScore: number | null,
+  maxScore: number | null,
+  limit: number,
+  db: Database
+): Promise<{
+  node_id: string;
+  connections: { id: string; type: string; label: string | null; summary: string; score: number }[];
+}> {
+  const [target] = await db.select({ id: nodes.id }).from(nodes).where(eq(nodes.id, nodeId));
+  if (!target) throw new Error("Node not found");
+
+  const linkedA = await db
+    .select({ id: nodeLinks.nodeBId, label: nodeLinks.label, score: nodeLinks.score })
+    .from(nodeLinks)
+    .where(eq(nodeLinks.nodeAId, nodeId));
+  const linkedB = await db
+    .select({ id: nodeLinks.nodeAId, label: nodeLinks.label, score: nodeLinks.score })
+    .from(nodeLinks)
+    .where(eq(nodeLinks.nodeBId, nodeId));
+
+  let allLinks = [...linkedA, ...linkedB];
+
+  if (minScore !== null) allLinks = allLinks.filter(l => l.score >= minScore);
+  if (maxScore !== null) allLinks = allLinks.filter(l => l.score <= maxScore);
+
+  if (sort === "strongest") {
+    allLinks.sort((a, b) => b.score - a.score);
+  } else {
+    allLinks.sort((a, b) => a.score - b.score);
+  }
+
+  allLinks = allLinks.slice(0, limit);
+
+  if (allLinks.length === 0) {
+    return { node_id: nodeId, connections: [] };
+  }
+
+  const linkedNodes = await db
+    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+    .from(nodes)
+    .where(inArray(nodes.id, allLinks.map(l => l.id)));
+
+  const linkedTypes = [...new Set(linkedNodes.map(n => n.type))];
+  const typeRows = await db
+    .select({ name: nodeTypes.name, schema: nodeTypes.schema })
+    .from(nodeTypes)
+    .where(inArray(nodeTypes.name, linkedTypes));
+  const typeSchemas = Object.fromEntries(typeRows.map(t => [t.name, t.schema as Record<string, unknown>]));
+
+  const connections = allLinks.map(link => {
+    const ln = linkedNodes.find(n => n.id === link.id);
+    if (!ln) return null;
+    const schema = typeSchemas[ln.type] ?? {};
+    const primary = getPrimaryField(schema);
+    const meta = ln.metadata as Record<string, unknown>;
+    const primaryVal = primary ? String(meta[primary] ?? "") : JSON.stringify(meta);
+    const summary = primaryVal.length > 100 ? primaryVal.slice(0, 100) + "..." : primaryVal;
+    return {
+      id: ln.id,
+      type: ln.type,
+      label: link.label,
+      summary,
+      score: link.score,
+    };
+  }).filter((c): c is NonNullable<typeof c> => c !== null);
+
+  return { node_id: nodeId, connections };
+}
+
 export async function consolidateNode(
   nodeId: string,
   db: Database,

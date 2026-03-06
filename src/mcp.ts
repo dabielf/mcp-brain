@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createDb } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
-import { createNode, searchNodes, updateNode, deleteNode, getStats, linkManager, weeklyReview, forgottenNodes, consolidateNode } from "./nodes.js";
+import { createNode, searchNodes, updateNode, deleteNode, getStats, linkManager, weeklyReview, forgottenNodes, exploreConnections, consolidateNode } from "./nodes.js";
 
 export function createMcpBrainServer(env: Env) {
   const server = new McpServer({
@@ -176,6 +176,22 @@ export function createMcpBrainServer(env: Env) {
     },
     async ({ node_id }) => {
       const result = await consolidateNode(node_id, db, env);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  server.tool(
+    "explore_connections",
+    "Explore a node's connections in detail. Use when the user wants to see how something relates to other ideas, find weak or creative associations, or understand the full context around a node. Sort by 'weakest' to find surprising or forgotten connections.",
+    {
+      node_id: z.string().describe("The node ID to explore connections for"),
+      sort: z.enum(["strongest", "weakest"]).default("strongest").describe("Sort order for connections"),
+      min_score: z.coerce.number().min(0).max(1).optional().describe("Minimum link score filter"),
+      max_score: z.coerce.number().min(0).max(1).optional().describe("Maximum link score filter"),
+      limit: z.coerce.number().min(1).max(50).default(20).describe("Max connections to return"),
+    },
+    async ({ node_id, sort, min_score, max_score, limit }) => {
+      const result = await exploreConnections(node_id, sort, min_score ?? null, max_score ?? null, limit, db);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
