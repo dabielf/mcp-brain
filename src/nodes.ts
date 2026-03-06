@@ -632,7 +632,7 @@ ${primaryField ? `- Do not modify the primary field "${primaryField}"` : ""}
         content: `TARGET (${target.type}): ${JSON.stringify(targetMeta)}\n\nLINKED NODES:\n${linkedSummaries}`,
       },
     ],
-    max_tokens: 2048,
+    max_tokens: 4096,
   });
 
   const raw = extractAiText(response);

@@ -12,15 +12,23 @@ export function extractAiText(response: unknown, fallback = "{}"): string {
 }
 
 export function cleanJsonResponse(raw: string): string {
-  let cleaned = raw
+  // Strip QWQ-32B <think>...</think> reasoning blocks (greedy — strip all thinking)
+  let cleaned = raw.replace(/<think>[\s\S]*<\/think>/g, "").trim();
+  cleaned = cleaned
     .replace(/```(?:json)?\s*/g, "")
     .replace(/```\s*/g, "")
     .trim();
-  const start = cleaned.indexOf("{");
-  if (start > 0) cleaned = cleaned.slice(start);
+  // Find the last complete JSON object (models sometimes output JSON mid-reasoning then again at the end)
   const end = cleaned.lastIndexOf("}");
-  if (end >= 0) cleaned = cleaned.slice(0, end + 1);
-  return cleaned;
+  if (end < 0) return cleaned;
+  // Walk backwards from end to find the matching opening brace
+  let depth = 0;
+  for (let i = end; i >= 0; i--) {
+    if (cleaned[i] === "}") depth++;
+    else if (cleaned[i] === "{") depth--;
+    if (depth === 0) return cleaned.slice(i, end + 1);
+  }
+  return cleaned.slice(0, end + 1);
 }
 
 export async function embed(text: string, env: Env): Promise<number[]> {
