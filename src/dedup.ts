@@ -4,6 +4,7 @@ import { extractAiText, cleanJsonResponse, embed } from "./ai.js";
 import { cosineDistance, sql, eq, and } from "drizzle-orm";
 import { nodeTypes, nodes, tags as tagsTable } from "./schema.js";
 import type { Database } from "./database.js";
+import { getPrimaryField, buildEmbedText } from "./validation.js";
 
 // --- resolveNodeType ---
 
@@ -91,37 +92,39 @@ If it's genuinely new, return: {"match": null}`,
 // --- resolveNode ---
 
 export async function resolveNode(
-  proposed: { type: string; name: string; metadata: Record<string, unknown> },
+  proposed: { type: string; metadata: Record<string, unknown> },
+  schema: Record<string, unknown>,
   db: Database,
   env: Env
-): Promise<{ id: string; name: string; type: string; created: boolean }> {
-  const normalized = proposed.name.toLowerCase().trim();
+): Promise<{ id: string; type: string; metadata: Record<string, unknown>; created: boolean }> {
+  const primaryField = getPrimaryField(schema);
 
-  // Tier 1: exact name match within type
-  const existing = await db
-    .select({
-      id: nodes.id,
-      name: nodes.name,
-      metadata: nodes.metadata,
-    })
-    .from(nodes)
-    .where(and(
-      eq(nodes.type, proposed.type),
-      sql`LOWER(${nodes.name}) = ${normalized}`
-    ))
-    .limit(1);
+  // Tier 1: exact match on primary field within type
+  if (primaryField && proposed.metadata[primaryField]) {
+    const normalized = String(proposed.metadata[primaryField]).toLowerCase().trim();
+    const existing = await db
+      .select({
+        id: nodes.id,
+        metadata: nodes.metadata,
+      })
+      .from(nodes)
+      .where(and(
+        eq(nodes.type, proposed.type),
+        sql`LOWER((${nodes.metadata}->>${primaryField})::text) = ${normalized}`
+      ))
+      .limit(1);
 
-  if (existing[0]) {
-    const merged = { ...existing[0].metadata as Record<string, unknown>, ...proposed.metadata };
-    if (Object.keys(proposed.metadata).length > 0) {
-      await db.update(nodes).set({ metadata: merged }).where(eq(nodes.id, existing[0].id));
+    if (existing[0]) {
+      const merged = { ...existing[0].metadata as Record<string, unknown>, ...proposed.metadata };
+      if (Object.keys(proposed.metadata).length > 0) {
+        await db.update(nodes).set({ metadata: merged }).where(eq(nodes.id, existing[0].id));
+      }
+      return { id: existing[0].id, type: proposed.type, metadata: merged, created: false };
     }
-    return { id: existing[0].id, name: existing[0].name, type: proposed.type, created: false };
   }
 
-  // Embed: "{type}: {name}. {metadata summary}"
-  const metaSummary = Object.entries(proposed.metadata).map(([k, v]) => `${k}: ${v}`).join(", ");
-  const embedText = `${proposed.type}: ${proposed.name}${metaSummary ? `. ${metaSummary}` : ""}`;
+  // Embed using buildEmbedText
+  const embedText = buildEmbedText(proposed.type, proposed.metadata, schema);
   const vector = await embed(embedText, env);
 
   // Tier 2: cosine > 0.85 (scoped by type)
@@ -129,7 +132,6 @@ export async function resolveNode(
   const matches = await db
     .select({
       id: nodes.id,
-      name: nodes.name,
       metadata: nodes.metadata,
       score: similarity,
     })
@@ -145,14 +147,19 @@ export async function resolveNode(
     if (Object.keys(proposed.metadata).length > 0) {
       await db.update(nodes).set({ metadata: merged }).where(eq(nodes.id, bestMatch.id));
     }
-    return { id: bestMatch.id, name: bestMatch.name, type: proposed.type, created: false };
+    return { id: bestMatch.id, type: proposed.type, metadata: merged, created: false };
   }
 
   // Tier 3: LLM
   if (bestMatch && bestMatch.score > DEDUP_LLM_THRESHOLD) {
+    const proposedLabel = primaryField ? String(proposed.metadata[primaryField]) : JSON.stringify(proposed.metadata);
     const candidates = matches
       .filter(m => m.score > DEDUP_LLM_THRESHOLD)
-      .map(m => ({ id: m.id, name: m.name }));
+      .map(m => {
+        const meta = m.metadata as Record<string, unknown>;
+        const label = primaryField ? String(meta[primaryField] ?? "") : JSON.stringify(meta);
+        return { id: m.id, label };
+      });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const response = await env.AI.run("@cf/openai/gpt-oss-20b" as any, {
@@ -165,7 +172,7 @@ If it's genuinely new, return: {"match": null}`,
         },
         {
           role: "user",
-          content: `Proposed: "${proposed.name}" (type: ${proposed.type})\nExisting nodes: ${JSON.stringify(candidates)}`,
+          content: `Proposed: "${proposedLabel}" (type: ${proposed.type})\nExisting nodes: ${JSON.stringify(candidates)}`,
         },
       ],
       max_tokens: 64,
@@ -183,8 +190,8 @@ If it's genuinely new, return: {"match": null}`,
           if (Object.keys(proposed.metadata).length > 0) {
             await db.update(nodes).set({ metadata: merged }).where(eq(nodes.id, matchId));
           }
+          return { id: matchId, type: proposed.type, metadata: merged, created: false };
         }
-        return { id: matchId, name: candidates.find(c => c.id === matchId)?.name ?? proposed.name, type: proposed.type, created: false };
       }
     } catch {
       // unparseable = treat as new
@@ -196,13 +203,12 @@ If it's genuinely new, return: {"match": null}`,
   await db.insert(nodes).values({
     id: nodeId,
     type: proposed.type,
-    name: proposed.name,
     metadata: proposed.metadata,
     createdAt: new Date(),
     embedding: vector,
   });
 
-  return { id: nodeId, name: proposed.name, type: proposed.type, created: true };
+  return { id: nodeId, type: proposed.type, metadata: proposed.metadata, created: true };
 }
 
 // --- resolveTag ---
