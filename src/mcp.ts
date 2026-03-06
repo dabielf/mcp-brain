@@ -3,15 +3,19 @@ import { z } from "zod";
 import { createDb } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
-import { createNode, searchNodes, updateNode, deleteNode, getStats, linkManager, weeklyReview, forgottenNodes } from "./nodes.js";
+import { createNode, searchNodes, updateNode, deleteNode, getStats, linkManager, weeklyReview, forgottenNodes, consolidateNode } from "./nodes.js";
 
 export function createMcpBrainServer(env: Env) {
-  const server = new McpServer({ name: "mcp-brain", version: "1.0.0" });
+  const server = new McpServer({
+    name: "mcp-brain",
+    version: "1.0.0",
+    description: "The user's personal knowledge graph — a second brain that stores thoughts, tasks, people, books, bookmarks, and any other nodes with semantic search, auto-linking, and deduplication. Use these tools whenever the user asks about their own knowledge, memories, or tasks.",
+  });
   const db = createDb(env.SUPABASE_DB_URL);
 
   server.tool(
     "create_type",
-    "Create a new node type with a name, description, and optional metadata schema. Use when you need a new category of node that doesn't exist yet (e.g. 'recipe', 'goal', 'habit').",
+    "Define a new kind of node in the brain (e.g. 'recipe', 'goal', 'habit'). Check list_types first to see if an existing type fits. If the user is saving something that doesn't match any type, suggest creating a new one — describe what it would track and let them decide. Include a schema with a primary field and any relevant fields for the type.",
     {
       name: z.string().min(1).describe("Type name (lowercase, e.g. 'person', 'book', 'action')"),
       description: z.string().min(1).describe("What this type represents"),
@@ -25,7 +29,7 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "list_types",
-    "List all available node types with their schemas. Use to see what types exist before creating nodes, or to check if a type already exists.",
+    "List all available node types with their schemas. Use before creating a node if you're unsure what types exist, or when the user asks 'what can I store' or 'what types are there'.",
     {},
     async () => {
       const result = await listTypes(db);
@@ -35,7 +39,7 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "update_type",
-    "Update a node type's description or schema. Use when evolving a type's structure — e.g. adding a new field to the schema.",
+    "Update a node type's description or schema. Rarely needed — only use if the user explicitly asks to change what fields a type expects.",
     {
       name: z.string().min(1).describe("The type name to update"),
       description: z.string().optional().describe("New description"),
@@ -49,7 +53,7 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "delete_type",
-    "Delete a node type. Fails if any nodes of that type exist — delete or retype them first.",
+    "Delete a node type. Fails if any nodes of that type still exist. Rarely needed — only use if the user explicitly asks to remove a type.",
     {
       name: z.string().min(1).describe("The type name to delete"),
     },
@@ -61,7 +65,7 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "create_node",
-    "Create a node in the brain. Metadata fields are validated against the type's schema — each type has a primary field (e.g. 'content' for thoughts, 'name' for people, 'title' for books). Auto-deduplicates, resolves tags, and auto-links to related nodes.",
+    "Save something to the user's brain. Use whenever the user says 'remember this', 'save this', 'note that', 'add a task', or shares any idea, fact, person, bookmark, or task they want stored. Each type has a primary metadata field (e.g. 'content' for thoughts/actions, 'name' for people, 'title' for books/bookmarks). Auto-deduplicates, resolves tags, and auto-links to related nodes. Always share what was created (new vs deduped) so the user knows.",
     {
       type: z.string().min(1).describe("Node type (must exist — use list_types to check, create_type to add)"),
       metadata: z.record(z.string(), z.unknown()).describe("Node data — must include the type's primary field (e.g. content, name, title)"),
@@ -75,7 +79,7 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "search_nodes",
-    "Semantic search across all nodes. Filter by type or tags. Returns connected nodes for context. Use when the user asks about anything in their brain — people, ideas, tasks, saved links, books, etc.",
+    "Search the user's personal knowledge graph. Use whenever the user asks about their own ideas, projects, people they know, tasks, saved links, books, or anything they may have previously recorded. Semantic search — works with natural language in French and English. Results include linked nodes (related ideas, people, actions) so you get full context in one call — always read the links to give richer answers.",
     {
       query: z.string().describe("Search query (works in French and English)"),
       type: z.string().optional().describe("Filter by node type"),
@@ -90,7 +94,7 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "update_node",
-    "Update a node's metadata or tags. Metadata is merged (new fields added, existing updated). Tags are replaced if provided. Re-embeds automatically.",
+    "Update a node's metadata or tags. Use when the user wants to correct, enrich, or change details on something already saved — e.g. mark an action as resolved, add context to a thought, update a person's info. Metadata is merged (new fields added, existing updated). Tags are replaced if provided. Re-embeds automatically.",
     {
       node_id: z.string().describe("The node ID to update"),
       metadata: z.record(z.string(), z.unknown()).optional().describe("Metadata fields to add/update (merged with existing)"),
@@ -104,7 +108,7 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "delete_node",
-    "Permanently delete a node and all its links and tags. Use when the user wants to remove something from the brain.",
+    "Permanently delete a node and all its links and tags. Use when the user explicitly asks to remove something from the brain. Deletes one node at a time — do not loop or batch.",
     {
       node_id: z.string().describe("The node ID to delete"),
     },
@@ -116,7 +120,7 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "link_manager",
-    "Create or remove a link between two nodes. Use to manually connect related things or disconnect wrongly linked nodes.",
+    "Manually create or remove a link between two nodes. Use when the user says two things are related and auto-linking missed the connection, when they want to label a specific relationship (e.g. 'authored_by', 'recommended_by'), or when they want to disconnect wrongly linked nodes.",
     {
       action: z.enum(["link", "unlink"]).describe("'link' to connect, 'unlink' to disconnect"),
       node_a_id: z.string().describe("First node ID"),
@@ -132,7 +136,7 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "get_stats",
-    "Show brain statistics: total nodes by type, total links, total tags. Use when the user asks how big their brain is or wants an overview.",
+    "Show brain statistics: total nodes by type, total links, total tags. Use when the user asks 'how's my brain', 'give me an overview', 'how much have I saved', or wants a high-level summary.",
     {},
     async () => {
       const result = await getStats(db);
@@ -142,7 +146,7 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "weekly_review",
-    "Generate a weekly summary: recent nodes, unresolved actions, and brain stats. Use when the user asks for a review or wants to reflect on their week.",
+    "Generate a weekly summary: recent nodes, unresolved actions, most accessed nodes, forgotten nodes, and brain stats. Use when the user asks for a recap, review, 'what's been going on', or wants to reflect on their week.",
     {},
     async () => {
       const result = await weeklyReview(db, env);
@@ -152,13 +156,25 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "forgotten_nodes",
-    "Surface neglected or forgotten nodes — things saved but never revisited, or not accessed in a long time. Use when the user asks 'what am I forgetting?' or wants to rediscover old ideas.",
+    "Surface neglected or forgotten nodes — things saved but never revisited, or not accessed in a long time. Use when the user asks 'what am I forgetting?', 'what did I save a while ago?', 'surprise me', or wants to rediscover old ideas, bookmarks, or tasks.",
     {
       type: z.string().optional().describe("Filter by node type (e.g. 'bookmark', 'thought')"),
       limit: z.coerce.number().min(1).max(50).default(10).describe("Max results"),
     },
     async ({ type, limit }) => {
       const result = await forgottenNodes(type ?? null, limit, db);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  server.tool(
+    "consolidate_node",
+    "Enrich a node's metadata by extracting facts from all its linked nodes. Use when a node's profile is sparse but has rich connections — e.g. a person with many linked thoughts but only a name. Also use when the user asks to 'build a profile', 'consolidate', or 'tell me everything about' something and the node's metadata is thin.",
+    {
+      node_id: z.string().describe("The node ID to consolidate"),
+    },
+    async ({ node_id }) => {
+      const result = await consolidateNode(node_id, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
