@@ -1,0 +1,350 @@
+import { eq, sql, and, or, count, inArray } from "drizzle-orm";
+import { cosineDistance } from "drizzle-orm";
+import type { Env } from "./env.js";
+import { AUTO_LINK_MIN, AUTO_LINK_MAX } from "./env.js";
+import { embed, synthesizeConnections } from "./ai.js";
+import { resolveNode, resolveTag } from "./dedup.js";
+import { validateMetadata } from "./validation.js";
+import { nodes, nodeTypes, nodeLinks, tags, nodeTags } from "./schema.js";
+import type { Database } from "./database.js";
+
+export async function createNode(
+  type: string,
+  name: string,
+  metadata: Record<string, unknown>,
+  tagNames: string[],
+  db: Database,
+  env: Env
+): Promise<{
+  id: string;
+  type: string;
+  name: string;
+  metadata: Record<string, unknown>;
+  created: boolean;
+  tags: string[];
+  links: { id: string; name: string; synthesis: string | null }[];
+}> {
+  const [typeRow] = await db
+    .select({ name: nodeTypes.name, schema: nodeTypes.schema })
+    .from(nodeTypes)
+    .where(eq(nodeTypes.name, type));
+  if (!typeRow) throw new Error(`Node type "${type}" does not exist. Create it first with create_type.`);
+
+  const schema = typeRow.schema as Record<string, unknown>;
+  if (Object.keys(schema).length > 0) {
+    const validation = validateMetadata(metadata, schema);
+    if (!validation.valid) {
+      throw new Error(`Metadata validation failed: ${validation.errors.join("; ")}`);
+    }
+    metadata = validation.withDefaults;
+  }
+
+  const result = await resolveNode({ type, name, metadata }, db, env);
+
+  const resolvedTags: string[] = [];
+  for (const tag of tagNames) {
+    const resolved = await resolveTag(tag, db, env);
+    resolvedTags.push(resolved.name);
+    await db.insert(nodeTags)
+      .values({ nodeId: result.id, tagName: resolved.name })
+      .onConflictDoNothing();
+  }
+
+  const autoLinks: { id: string; name: string; synthesis: string | null }[] = [];
+  if (result.created) {
+    const metaSummary = Object.entries(metadata).map(([k, v]) => `${k}: ${v}`).join(", ");
+    const embedText = `${type}: ${name}${metaSummary ? `. ${metaSummary}` : ""}`;
+    const vector = await embed(embedText, env);
+
+    const similarity = sql<number>`1 - (${cosineDistance(nodes.embedding, vector)})`;
+    const related = await db
+      .select({
+        id: nodes.id,
+        name: nodes.name,
+        score: similarity,
+      })
+      .from(nodes)
+      .where(sql`${nodes.id} != ${result.id}`)
+      .orderBy(cosineDistance(nodes.embedding, vector))
+      .limit(10);
+
+    const toLink = related.filter(r => r.score >= AUTO_LINK_MIN && r.score < AUTO_LINK_MAX);
+
+    if (toLink.length > 0) {
+      const syntheses = await synthesizeConnections(
+        `${name}: ${metaSummary || name}`,
+        toLink.map(r => ({ id: r.id, name: r.name })),
+        env
+      );
+
+      for (const r of toLink) {
+        const synthesis = syntheses.get(r.id) ?? null;
+        await db.insert(nodeLinks).values({
+          nodeAId: result.id,
+          nodeBId: r.id,
+          label: null,
+          metadata: synthesis ? { synthesis } : {},
+          createdAt: new Date(),
+        }).onConflictDoNothing();
+
+        autoLinks.push({ id: r.id, name: r.name, synthesis });
+      }
+    }
+  }
+
+  return {
+    id: result.id,
+    type: result.type,
+    name: result.name,
+    metadata,
+    created: result.created,
+    tags: resolvedTags,
+    links: autoLinks,
+  };
+}
+
+export async function searchNodes(
+  query: string,
+  type: string | null,
+  tagFilter: string[] | null,
+  limit: number,
+  db: Database,
+  env: Env
+): Promise<{
+  results: {
+    id: string;
+    type: string;
+    name: string;
+    metadata: Record<string, unknown>;
+    tags: string[];
+    created_at: string;
+    score: number;
+    links: { id: string; name: string; type: string; label: string | null }[];
+  }[];
+}> {
+  const vector = await embed(query, env);
+  const similarity = sql<number>`1 - (${cosineDistance(nodes.embedding, vector)})`;
+
+  const conditions = [];
+  if (type) conditions.push(eq(nodes.type, type));
+
+  const rows = await db
+    .select({
+      id: nodes.id,
+      type: nodes.type,
+      name: nodes.name,
+      metadata: nodes.metadata,
+      createdAt: nodes.createdAt,
+      score: similarity,
+    })
+    .from(nodes)
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .orderBy(cosineDistance(nodes.embedding, vector))
+    .limit(limit);
+
+  const results = await Promise.all(rows.map(async (r) => {
+    const tagRows = await db
+      .select({ tagName: nodeTags.tagName })
+      .from(nodeTags)
+      .where(eq(nodeTags.nodeId, r.id));
+    const nodeTagNames = tagRows.map(t => t.tagName);
+
+    if (tagFilter && tagFilter.length > 0) {
+      if (!tagFilter.some(t => nodeTagNames.includes(t))) return null;
+    }
+
+    const linkedA = await db
+      .select({ id: nodeLinks.nodeBId, label: nodeLinks.label })
+      .from(nodeLinks)
+      .where(eq(nodeLinks.nodeAId, r.id));
+
+    const linkedB = await db
+      .select({ id: nodeLinks.nodeAId, label: nodeLinks.label })
+      .from(nodeLinks)
+      .where(eq(nodeLinks.nodeBId, r.id));
+
+    const linkedIds = [...linkedA, ...linkedB];
+    const links: { id: string; name: string; type: string; label: string | null }[] = [];
+
+    if (linkedIds.length > 0) {
+      const linkedNodes = await db
+        .select({ id: nodes.id, name: nodes.name, type: nodes.type })
+        .from(nodes)
+        .where(inArray(nodes.id, linkedIds.map(l => l.id)));
+
+      for (const ln of linkedNodes) {
+        const linkInfo = linkedIds.find(l => l.id === ln.id);
+        links.push({
+          id: ln.id,
+          name: ln.name,
+          type: ln.type,
+          label: linkInfo?.label ?? null,
+        });
+      }
+    }
+
+    return {
+      id: r.id,
+      type: r.type,
+      name: r.name,
+      metadata: r.metadata as Record<string, unknown>,
+      tags: nodeTagNames,
+      created_at: r.createdAt.toISOString(),
+      score: r.score,
+      links,
+    };
+  }));
+
+  return { results: results.filter((r): r is NonNullable<typeof r> => r !== null) };
+}
+
+export async function updateNode(
+  nodeId: string,
+  name: string | null,
+  metadata: Record<string, unknown> | null,
+  tagNames: string[] | null,
+  db: Database,
+  env: Env
+): Promise<{ ok: true; id: string; name: string; metadata: Record<string, unknown>; tags: string[] }> {
+  const [existing] = await db
+    .select({ id: nodes.id, type: nodes.type, name: nodes.name, metadata: nodes.metadata })
+    .from(nodes)
+    .where(eq(nodes.id, nodeId));
+  if (!existing) throw new Error("Node not found");
+
+  const newName = name ?? existing.name;
+  const newMetadata = metadata
+    ? { ...(existing.metadata as Record<string, unknown>), ...metadata }
+    : (existing.metadata as Record<string, unknown>);
+
+  const [typeRow] = await db
+    .select({ schema: nodeTypes.schema })
+    .from(nodeTypes)
+    .where(eq(nodeTypes.name, existing.type));
+
+  if (typeRow) {
+    const schema = typeRow.schema as Record<string, unknown>;
+    if (Object.keys(schema).length > 0) {
+      const validation = validateMetadata(newMetadata, schema);
+      if (!validation.valid) {
+        throw new Error(`Metadata validation failed: ${validation.errors.join("; ")}`);
+      }
+    }
+  }
+
+  const metaSummary = Object.entries(newMetadata).map(([k, v]) => `${k}: ${v}`).join(", ");
+  const embedText = `${existing.type}: ${newName}${metaSummary ? `. ${metaSummary}` : ""}`;
+  const vector = await embed(embedText, env);
+
+  await db.update(nodes).set({
+    ...(name ? { name: newName } : {}),
+    ...(metadata ? { metadata: newMetadata } : {}),
+    embedding: vector,
+  }).where(eq(nodes.id, nodeId));
+
+  let resolvedTags: string[] = [];
+  if (tagNames !== null) {
+    await db.delete(nodeTags).where(eq(nodeTags.nodeId, nodeId));
+    for (const tag of tagNames) {
+      const resolved = await resolveTag(tag, db, env);
+      resolvedTags.push(resolved.name);
+      await db.insert(nodeTags)
+        .values({ nodeId, tagName: resolved.name })
+        .onConflictDoNothing();
+    }
+  } else {
+    const tagRows = await db
+      .select({ tagName: nodeTags.tagName })
+      .from(nodeTags)
+      .where(eq(nodeTags.nodeId, nodeId));
+    resolvedTags = tagRows.map(t => t.tagName);
+  }
+
+  return { ok: true, id: nodeId, name: newName, metadata: newMetadata, tags: resolvedTags };
+}
+
+export async function deleteNode(
+  nodeId: string,
+  db: Database
+): Promise<{ ok: true; node_id: string; deleted_name: string; deleted_type: string }> {
+  const [existing] = await db
+    .select({ id: nodes.id, name: nodes.name, type: nodes.type })
+    .from(nodes)
+    .where(eq(nodes.id, nodeId));
+  if (!existing) throw new Error("Node not found");
+
+  await db.delete(nodeLinks).where(or(
+    eq(nodeLinks.nodeAId, nodeId),
+    eq(nodeLinks.nodeBId, nodeId),
+  ));
+  await db.delete(nodeTags).where(eq(nodeTags.nodeId, nodeId));
+  await db.delete(nodes).where(eq(nodes.id, nodeId));
+
+  return { ok: true, node_id: nodeId, deleted_name: existing.name, deleted_type: existing.type };
+}
+
+export async function getStats(
+  db: Database
+): Promise<{
+  total_nodes: number;
+  nodes_by_type: Record<string, number>;
+  total_links: number;
+  total_tags: number;
+}> {
+  const typeCountRows = await db
+    .select({ type: nodes.type, count: count() })
+    .from(nodes)
+    .groupBy(nodes.type);
+
+  const nodesByType: Record<string, number> = {};
+  let totalNodes = 0;
+  for (const row of typeCountRows) {
+    nodesByType[row.type] = row.count;
+    totalNodes += row.count;
+  }
+
+  const [linkCount] = await db.select({ count: count() }).from(nodeLinks);
+  const [tagCount] = await db.select({ count: count() }).from(tags);
+
+  return {
+    total_nodes: totalNodes,
+    nodes_by_type: nodesByType,
+    total_links: linkCount?.count ?? 0,
+    total_tags: tagCount?.count ?? 0,
+  };
+}
+
+export async function linkManager(
+  action: "link" | "unlink",
+  nodeAId: string,
+  nodeBId: string,
+  label: string | null,
+  metadata: Record<string, unknown>,
+  db: Database
+): Promise<{ ok: true; action: string; node_a: string; node_b: string }> {
+  const [nodeA] = await db.select({ id: nodes.id }).from(nodes).where(eq(nodes.id, nodeAId));
+  const [nodeB] = await db.select({ id: nodes.id }).from(nodes).where(eq(nodes.id, nodeBId));
+  if (!nodeA) throw new Error(`Node ${nodeAId} not found`);
+  if (!nodeB) throw new Error(`Node ${nodeBId} not found`);
+
+  if (action === "link") {
+    await db.insert(nodeLinks).values({
+      nodeAId,
+      nodeBId,
+      label,
+      metadata,
+      createdAt: new Date(),
+    }).onConflictDoNothing();
+  } else {
+    await db.delete(nodeLinks).where(and(
+      eq(nodeLinks.nodeAId, nodeAId),
+      eq(nodeLinks.nodeBId, nodeBId),
+    ));
+    await db.delete(nodeLinks).where(and(
+      eq(nodeLinks.nodeAId, nodeBId),
+      eq(nodeLinks.nodeBId, nodeAId),
+    ));
+  }
+
+  return { ok: true, action, node_a: nodeAId, node_b: nodeBId };
+}
