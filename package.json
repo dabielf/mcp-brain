@@ -10,7 +10,7 @@
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^0.2.4",
     "@modelcontextprotocol/sdk": "^1.26.0",
-    "agents": "^0.7.2",
+    "agents": "0.7.2",
     "drizzle-orm": "^0.45.1",
     "postgres": "^3.4.8",
     "zod": "^4.3.6"

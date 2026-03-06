@@ -1,7 +1,7 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "agents/mcp";
 import type { Env } from "./env.js";
-import { jsonError, verifyApiKey, renderAuthorizePage } from "./auth.js";
+import { authenticate, jsonError, verifyApiKey, renderAuthorizePage } from "./auth.js";
 import { createMcpBrainServer } from "./mcp.js";
 
 export type { Env };
@@ -17,8 +17,18 @@ export default new OAuthProvider({
     },
   },
   defaultHandler: {
-    async fetch(request: Request, env: Env): Promise<Response> {
+    async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
       const url = new URL(request.url);
+
+      // MCP endpoint (Bearer auth) — bypasses OAuth for CLI/SSE clients
+      if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/message")) {
+        const authErr = authenticate(request, env);
+        if (authErr) return authErr;
+        const server = createMcpBrainServer(env);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const handler = createMcpHandler(server as any);
+        return handler(request, env, ctx);
+      }
 
       if (url.pathname === "/authorize" && request.method === "GET") {
         return renderAuthorizePage(request.url);
