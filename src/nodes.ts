@@ -2,7 +2,7 @@ import { eq, sql, and, or, count, inArray } from "drizzle-orm";
 import { cosineDistance } from "drizzle-orm";
 import type { Env } from "./env.js";
 import { AUTO_LINK_MIN, AUTO_LINK_MAX } from "./env.js";
-import { embed, synthesizeConnections } from "./ai.js";
+import { embed, extractAiText, cleanJsonResponse } from "./ai.js";
 import { resolveNode, resolveTag } from "./dedup.js";
 import { validateMetadata, getPrimaryField, buildEmbedText } from "./validation.js";
 import { nodes, nodeTypes, nodeLinks, tags, nodeTags } from "./schema.js";
@@ -20,7 +20,7 @@ export async function createNode(
   metadata: Record<string, unknown>;
   created: boolean;
   tags: string[];
-  links: { id: string; synthesis: string | null }[];
+  links: string[];
 }> {
   const [typeRow] = await db
     .select({ name: nodeTypes.name, schema: nodeTypes.schema })
@@ -51,7 +51,7 @@ export async function createNode(
   const primaryField = getPrimaryField(schema);
   const nodeLabel = primaryField ? String(metadata[primaryField] ?? "") : JSON.stringify(metadata);
 
-  const autoLinks: { id: string; synthesis: string | null }[] = [];
+  const autoLinks: string[] = [];
   if (result.created) {
     const embedText = buildEmbedText(type, metadata, schema);
     const vector = await embed(embedText, env);
@@ -60,8 +60,6 @@ export async function createNode(
     const related = await db
       .select({
         id: nodes.id,
-        type: nodes.type,
-        metadata: nodes.metadata,
         score: similarity,
       })
       .from(nodes)
@@ -71,32 +69,16 @@ export async function createNode(
 
     const toLink = related.filter(r => r.score >= AUTO_LINK_MIN && r.score < AUTO_LINK_MAX);
 
-    if (toLink.length > 0) {
-      // For synthesis, derive labels from primary fields of related nodes
-      const relatedWithLabels = toLink.map(r => {
-        const rMeta = r.metadata as Record<string, unknown>;
-        const rLabel = primaryField ? String(rMeta[primaryField] ?? "") : JSON.stringify(rMeta);
-        return { id: r.id, name: rLabel };
-      });
+    for (const r of toLink) {
+      await db.insert(nodeLinks).values({
+        nodeAId: result.id,
+        nodeBId: r.id,
+        label: null,
+        metadata: {},
+        createdAt: new Date(),
+      }).onConflictDoNothing();
 
-      const syntheses = await synthesizeConnections(
-        nodeLabel,
-        relatedWithLabels,
-        env
-      );
-
-      for (const r of toLink) {
-        const synthesis = syntheses.get(r.id) ?? null;
-        await db.insert(nodeLinks).values({
-          nodeAId: result.id,
-          nodeBId: r.id,
-          label: null,
-          metadata: synthesis ? { synthesis } : {},
-          createdAt: new Date(),
-        }).onConflictDoNothing();
-
-        autoLinks.push({ id: r.id, synthesis });
-      }
+      autoLinks.push(r.id);
     }
   }
 
@@ -127,7 +109,7 @@ export async function searchNodes(
     score: number;
     access_count: number;
     last_accessed: string | null;
-    links: { id: string; type: string; label: string | null }[];
+    links: { id: string; type: string; label: string | null; summary: string }[];
   }[];
 }> {
   const vector = await embed(query, env);
@@ -195,20 +177,34 @@ export async function searchNodes(
       .where(eq(nodeLinks.nodeBId, r.id));
 
     const linkedIds = [...linkedA, ...linkedB];
-    const links: { id: string; type: string; label: string | null }[] = [];
+    const links: { id: string; type: string; label: string | null; summary: string }[] = [];
 
     if (linkedIds.length > 0) {
       const linkedNodes = await db
-        .select({ id: nodes.id, type: nodes.type })
+        .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
         .from(nodes)
         .where(inArray(nodes.id, linkedIds.map(l => l.id)));
 
+      // Batch-fetch type schemas for primary field lookup
+      const linkedTypes = [...new Set(linkedNodes.map(n => n.type))];
+      const typeRows = await db
+        .select({ name: nodeTypes.name, schema: nodeTypes.schema })
+        .from(nodeTypes)
+        .where(inArray(nodeTypes.name, linkedTypes));
+      const typeSchemas = Object.fromEntries(typeRows.map(t => [t.name, t.schema as Record<string, unknown>]));
+
       for (const ln of linkedNodes) {
         const linkInfo = linkedIds.find(l => l.id === ln.id);
+        const schema = typeSchemas[ln.type] ?? {};
+        const primary = getPrimaryField(schema);
+        const meta = ln.metadata as Record<string, unknown>;
+        const primaryVal = primary ? String(meta[primary] ?? "") : JSON.stringify(meta);
+        const summary = primaryVal.length > 100 ? primaryVal.slice(0, 100) + "..." : primaryVal;
         links.push({
           id: ln.id,
           type: ln.type,
           label: linkInfo?.label ?? null,
+          summary,
         });
       }
     }
@@ -546,4 +542,149 @@ export async function forgottenNodes(
   }));
 
   return { results };
+}
+
+export async function consolidateNode(
+  nodeId: string,
+  db: Database,
+  env: Env
+): Promise<{
+  id: string;
+  type: string;
+  metadata_before: Record<string, unknown>;
+  metadata_after: Record<string, unknown>;
+  fields_added: string[];
+  fields_updated: string[];
+  linked_nodes_read: number;
+}> {
+  const [target] = await db
+    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+    .from(nodes)
+    .where(eq(nodes.id, nodeId));
+  if (!target) throw new Error("Node not found");
+
+  const targetMeta = target.metadata as Record<string, unknown>;
+
+  const linkedA = await db
+    .select({ id: nodeLinks.nodeBId })
+    .from(nodeLinks)
+    .where(eq(nodeLinks.nodeAId, nodeId));
+  const linkedB = await db
+    .select({ id: nodeLinks.nodeAId })
+    .from(nodeLinks)
+    .where(eq(nodeLinks.nodeBId, nodeId));
+  const linkedIds = [...new Set([...linkedA, ...linkedB].map(l => l.id))];
+
+  if (linkedIds.length === 0) {
+    return {
+      id: nodeId,
+      type: target.type,
+      metadata_before: targetMeta,
+      metadata_after: targetMeta,
+      fields_added: [],
+      fields_updated: [],
+      linked_nodes_read: 0,
+    };
+  }
+
+  const linkedNodes = await db
+    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+    .from(nodes)
+    .where(inArray(nodes.id, linkedIds));
+
+  const linkedTypes = [...new Set(linkedNodes.map(n => n.type))];
+  const typeRows = await db
+    .select({ name: nodeTypes.name, schema: nodeTypes.schema })
+    .from(nodeTypes)
+    .where(inArray(nodeTypes.name, [...linkedTypes, target.type]));
+  const typeSchemas = Object.fromEntries(typeRows.map(t => [t.name, t.schema as Record<string, unknown>]));
+
+  const targetSchema = typeSchemas[target.type] ?? {};
+  const primaryField = getPrimaryField(targetSchema);
+
+  const linkedSummaries = linkedNodes
+    .map((n, i) => {
+      const schema = typeSchemas[n.type] ?? {};
+      return `[${i + 1}] ${buildEmbedText(n.type, n.metadata as Record<string, unknown>, schema)}`;
+    })
+    .join("\n");
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const response = await env.AI.run("@cf/qwen/qwq-32b" as any, {
+    messages: [
+      {
+        role: "system",
+        content: `You extract factual attributes about a node in a personal knowledge graph.
+Given a target node and its linked nodes, extract key-value pairs that describe the target.
+
+Rules:
+- Only include facts explicitly stated in the linked nodes
+- Do not infer or speculate
+${primaryField ? `- Do not modify the primary field "${primaryField}"` : ""}
+- Use simple types: strings, numbers, booleans
+- Use snake_case keys
+- Return JSON only: {"attributes": {"key": "value", ...}}
+- If nothing new to extract, return {"attributes": {}}
+- Write values in the same language as the source`,
+      },
+      {
+        role: "user",
+        content: `TARGET (${target.type}): ${JSON.stringify(targetMeta)}\n\nLINKED NODES:\n${linkedSummaries}`,
+      },
+    ],
+    max_tokens: 2048,
+  });
+
+  const raw = extractAiText(response);
+  const cleaned = cleanJsonResponse(raw);
+  let extracted: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(cleaned) as { attributes?: Record<string, unknown> };
+    extracted = parsed.attributes ?? {};
+  } catch {
+    return {
+      id: nodeId,
+      type: target.type,
+      metadata_before: targetMeta,
+      metadata_after: targetMeta,
+      fields_added: [],
+      fields_updated: [],
+      linked_nodes_read: linkedNodes.length,
+    };
+  }
+
+  if (primaryField) delete extracted[primaryField];
+
+  const fieldsAdded: string[] = [];
+  const fieldsUpdated: string[] = [];
+  const newMeta = { ...targetMeta };
+
+  for (const [key, value] of Object.entries(extracted)) {
+    if (value === null || value === undefined) continue;
+    if (key in targetMeta) {
+      if (JSON.stringify(targetMeta[key]) !== JSON.stringify(value)) {
+        fieldsUpdated.push(key);
+        newMeta[key] = value;
+      }
+    } else {
+      fieldsAdded.push(key);
+      newMeta[key] = value;
+    }
+  }
+
+  if (fieldsAdded.length > 0 || fieldsUpdated.length > 0) {
+    const embedText = buildEmbedText(target.type, newMeta, targetSchema);
+    const vector = await embed(embedText, env);
+    await db.update(nodes).set({ metadata: newMeta, embedding: vector }).where(eq(nodes.id, nodeId));
+  }
+
+  return {
+    id: nodeId,
+    type: target.type,
+    metadata_before: targetMeta,
+    metadata_after: newMeta,
+    fields_added: fieldsAdded,
+    fields_updated: fieldsUpdated,
+    linked_nodes_read: linkedNodes.length,
+  };
 }
