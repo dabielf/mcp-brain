@@ -126,26 +126,12 @@ export async function searchNodes(
 }> {
   const vector = await embed(query, env);
 
-  // Get max access count for normalization
-  const [maxRow] = await db
-    .select({ maxCount: sql<number>`COALESCE(MAX(${nodes.accessCount}), 0)` })
-    .from(nodes);
-  const maxCount = Number(maxRow?.maxCount ?? 0);
-  const maxLog = Math.log2(maxCount + 1) || 1;
-
-  // Build strength expression
-  const strength = maxCount > 0
-    ? sql<number>`(
-        LOG(2.0, ${nodes.accessCount}::float + 1) / ${maxLog}
-        * (1.0 / (1.0 + EXTRACT(EPOCH FROM (NOW() - COALESCE(${nodes.lastAccessed}, ${nodes.createdAt}))) / 86400.0 / 30.0))
-      )`
-    : sql<number>`0`;
-
-  const blendedScore = sql<number>`0.9 * (1 - (${cosineDistance(nodes.embedding, vector)})) + 0.1 * ${strength}`;
+  const similarity = sql<number>`1 - (${cosineDistance(nodes.embedding, vector)})`;
 
   const conditions = [];
   if (type) conditions.push(eq(nodes.type, type));
 
+  // Query with cosine similarity, compute strength boost in JS after
   const rows = await db
     .select({
       id: nodes.id,
@@ -153,16 +139,36 @@ export async function searchNodes(
       name: nodes.name,
       metadata: nodes.metadata,
       createdAt: nodes.createdAt,
-      score: blendedScore,
+      cosineScore: similarity,
       accessCount: nodes.accessCount,
       lastAccessed: nodes.lastAccessed,
     })
     .from(nodes)
     .where(conditions.length > 0 ? and(...conditions) : undefined)
-    .orderBy(sql`${blendedScore} DESC`)
-    .limit(limit);
+    .orderBy(cosineDistance(nodes.embedding, vector))
+    .limit(limit * 2); // fetch extra to allow reranking
 
-  const results = await Promise.all(rows.map(async (r) => {
+  // Compute blended score in JS
+  const maxCount = Math.max(...rows.map(r => r.accessCount), 0);
+  const maxLog = Math.log2(maxCount + 1) || 1;
+  const now = Date.now();
+
+  const scored = rows.map(r => {
+    const daysSince = r.lastAccessed
+      ? (now - r.lastAccessed.getTime()) / 86400000
+      : (now - r.createdAt.getTime()) / 86400000;
+    const recency = 1 / (1 + daysSince / 30);
+    const strength = maxCount > 0
+      ? (Math.log2(r.accessCount + 1) / maxLog) * recency
+      : 0;
+    return { ...r, score: 0.9 * r.cosineScore + 0.1 * strength };
+  });
+
+  // Re-sort by blended score and take the requested limit
+  scored.sort((a, b) => b.score - a.score);
+  const topRows = scored.slice(0, limit);
+
+  const results = await Promise.all(topRows.map(async (r) => {
     const tagRows = await db
       .select({ tagName: nodeTags.tagName })
       .from(nodeTags)
