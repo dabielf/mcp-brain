@@ -392,6 +392,8 @@ export async function weeklyReview(
   period: { start: string; end: string };
   new_nodes: { type: string; name: string; created_at: string }[];
   unresolved_actions: { id: string; name: string; priority: string; due_date: string | null }[];
+  most_accessed: { id: string; name: string; type: string; access_count: number }[];
+  forgotten: { id: string; name: string; type: string; access_count: number; last_accessed: string | null }[];
   stats: { total_nodes: number; nodes_by_type: Record<string, number>; total_links: number };
 }> {
   const now = new Date();
@@ -419,6 +421,34 @@ export async function weeklyReview(
       sql`(${nodes.metadata}->>'resolved')::boolean IS NOT TRUE`
     ));
 
+  const mostAccessed = await db
+    .select({
+      id: nodes.id,
+      name: nodes.name,
+      type: nodes.type,
+      accessCount: nodes.accessCount,
+    })
+    .from(nodes)
+    .where(sql`${nodes.lastAccessed} >= ${weekAgo.toISOString()}::timestamptz`)
+    .orderBy(sql`${nodes.accessCount} DESC`)
+    .limit(5);
+
+  const forgotten = await db
+    .select({
+      id: nodes.id,
+      name: nodes.name,
+      type: nodes.type,
+      accessCount: nodes.accessCount,
+      lastAccessed: nodes.lastAccessed,
+    })
+    .from(nodes)
+    .orderBy(
+      sql`${nodes.accessCount} ASC`,
+      sql`${nodes.lastAccessed} ASC NULLS FIRST`,
+      sql`${nodes.createdAt} ASC`
+    )
+    .limit(5);
+
   const stats = await getStats(db);
 
   return {
@@ -440,6 +470,19 @@ export async function weeklyReview(
         due_date: (meta.due_date as string) ?? null,
       };
     }),
+    most_accessed: mostAccessed.map(n => ({
+      id: n.id,
+      name: n.name,
+      type: n.type,
+      access_count: n.accessCount,
+    })),
+    forgotten: forgotten.map(n => ({
+      id: n.id,
+      name: n.name,
+      type: n.type,
+      access_count: n.accessCount,
+      last_accessed: n.lastAccessed?.toISOString() ?? null,
+    })),
     stats: {
       total_nodes: stats.total_nodes,
       nodes_by_type: stats.nodes_by_type,
