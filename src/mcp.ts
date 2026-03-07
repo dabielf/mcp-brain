@@ -4,6 +4,7 @@ import { createDb } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
 import { createNode, searchNodes, updateNode, deleteNode, getStats, linkManager, weeklyReview, forgottenNodes, exploreConnections, consolidateNode } from "./nodes.js";
+import { setSetting } from "./settings.js";
 
 export function createMcpBrainServer(env: Env) {
   const server = new McpServer({
@@ -79,16 +80,21 @@ export function createMcpBrainServer(env: Env) {
 
   server.tool(
     "search_nodes",
-    "Search the user's personal knowledge graph. Use whenever the user asks about their own ideas, projects, people they know, tasks, saved links, books, or anything they may have previously recorded. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect to other nodes.",
+    "Search the user's personal knowledge graph. Use whenever the user asks about their own ideas, projects, people they know, tasks, saved links, books, or anything they may have previously recorded. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect to other nodes. Also supports chronological browsing — use sort='newest' to find recent items, optionally with a query to filter. Trigger phrases: 'what did I save recently', 'latest thoughts about', 'what was I working on yesterday', 'show me recent', 'newest'.",
     {
-      query: z.string().describe("Search query (works in French and English)"),
+      query: z.string().optional().describe("Search query (works in French and English). Optional when sort is 'newest' or 'oldest'"),
       type: z.string().optional().describe("Filter by node type"),
       tags: z.array(z.string()).optional().describe("Filter by tags (returns nodes that have at least one of these tags)"),
       limit: z.coerce.number().min(1).max(50).default(10).describe("Max results"),
       include_links: z.boolean().default(false).describe("Include linked nodes in results (default: false for faster, lighter responses)"),
+      sort: z.enum(["relevance", "newest", "oldest"]).default("relevance").describe("Sort order: 'relevance' (semantic, default), 'newest', or 'oldest' (chronological)"),
+      since: z.string().optional().describe("Only return nodes created on or after this ISO date (e.g. '2026-03-06'). Requires timezone to be configured via set_setting."),
     },
-    async ({ query, type, tags, limit, include_links }) => {
-      const result = await searchNodes(query, type ?? null, tags ?? null, limit, include_links, db, env);
+    async ({ query, type, tags, limit, include_links, sort, since }) => {
+      if (sort === "relevance" && !query) {
+        return { content: [{ type: "text", text: JSON.stringify({ error: "A query is required when sort is 'relevance'. Provide a search query or use sort='newest' to browse chronologically." }) }] };
+      }
+      const result = await searchNodes(query ?? null, type ?? null, tags ?? null, limit, include_links, sort, since ?? null, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
@@ -177,6 +183,27 @@ export function createMcpBrainServer(env: Env) {
     async ({ node_id }) => {
       const result = await consolidateNode(node_id, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  server.tool(
+    "set_setting",
+    "Set a brain configuration value. Currently supports: timezone (IANA format, e.g. 'Indian/Reunion', 'America/New_York', 'Europe/Paris'). Set timezone so the brain can correctly interpret date-based queries like 'what did I save yesterday'. The user only needs to set this once.",
+    {
+      key: z.enum(["timezone"]).describe("Setting key to update"),
+      value: z.string().describe("Setting value (for timezone: IANA timezone string, e.g. 'Indian/Reunion')"),
+    },
+    async ({ key, value }) => {
+      if (key === "timezone") {
+        try {
+          Intl.DateTimeFormat(undefined, { timeZone: value });
+        } catch {
+          return { content: [{ type: "text", text: JSON.stringify({ error: `Invalid timezone: "${value}". Use IANA format like 'America/New_York', 'Europe/Paris', 'Indian/Reunion'.` }) }] };
+        }
+        await setSetting("user_timezone", value, db, env);
+        return { content: [{ type: "text", text: JSON.stringify({ ok: true, key: "timezone", value }) }] };
+      }
+      return { content: [{ type: "text", text: JSON.stringify({ error: `Unknown setting: "${key}". Supported: timezone.` }) }] };
     }
   );
 
