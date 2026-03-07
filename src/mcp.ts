@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createDb } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
-import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, weeklyReview, forgottenNodes, exploreConnections, consolidateNode } from "./nodes.js";
+import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, weeklyReview, forgottenNodes, exploreConnections, consolidateNode, batchUpdate } from "./nodes.js";
 import { setSetting } from "./settings.js";
 import { listSkills, loadSkill, manageSkill } from "./skills.js";
 
@@ -236,6 +236,25 @@ export function createMcpBrainServer(env: Env) {
     },
     async ({ node_id }) => {
       const result = await consolidateNode(node_id, db, env);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "batch_update",
+    {
+      description: "Add or remove tags on multiple nodes at once. Use when the user wants to tag or untag several items — e.g. 'tag all these with openbrain', 'remove the misc tag from my actions'. Requires node IDs from a prior search. Trigger phrases: 'batch tag', 'tag all', 'tag these', 'untag', 'remove tag from all'.",
+      inputSchema: {
+        node_ids: z.array(z.string()).min(1).max(50).describe("Node IDs to update (max 50, from a prior search)"),
+        add_tags: z.array(z.string()).default([]).describe("Tags to add to all specified nodes"),
+        remove_tags: z.array(z.string()).default([]).describe("Tags to remove from all specified nodes"),
+      },
+    },
+    async ({ node_ids, add_tags, remove_tags }) => {
+      if (add_tags.length === 0 && remove_tags.length === 0) {
+        return { content: [{ type: "text", text: JSON.stringify({ error: "At least one of add_tags or remove_tags must be non-empty." }) }] };
+      }
+      const result = await batchUpdate(node_ids, add_tags, remove_tags, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
