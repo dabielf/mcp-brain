@@ -12,14 +12,14 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 ## Structure
 
 - `src/index.ts` — entry point: OAuth provider, MCP handler
-- `src/mcp.ts` — MCP server with 14 tools
+- `src/mcp.ts` — MCP server with 17 tools
 - `src/nodes.ts` — node CRUD, auto-linking, search, stats, weekly review
 - `src/types.ts` — node type CRUD
 - `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
 - `src/validation.ts` — metadata schema validation
 - `src/ai.ts` — AI model calls: embed, synthesize
 - `src/auth.ts` — authentication helpers
-- `src/schema.ts` — Drizzle schema (5 tables with pgvector, prefixed mb_)
+- `src/schema.ts` — Drizzle schema (6 tables with pgvector, prefixed mb_)
 - `src/database.ts` — Supabase connection
 - `src/env.ts` — Env interface, constants
 
@@ -41,21 +41,23 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 - `drizzle-kit push` doesn't work with Supabase pooler — use raw SQL via postgres.js
 - All table names prefixed with `mb_` for Supabase readability
 
-## Schema (5 tables)
+## Schema (6 tables)
 
 - `mb_node_types` — name (PK), description, schema (jsonb), embedding
 - `mb_nodes` — id (uuid PK), type (FK), name, metadata (jsonb), embedding
 - `mb_node_links` — node_a_id + node_b_id (composite PK), label, metadata (jsonb)
 - `mb_tags` — name (PK), embedding
 - `mb_node_tags` — node_id + tag_name (composite PK)
+- `mb_skills` — name (PK), description, content, embedding
 
-## MCP Tools (14)
+## MCP Tools (17)
 
 Type management: create_type, list_types, update_type, delete_type
 Node CRUD: create_node, search_nodes, update_node, delete_node
 Graph: link_manager, explore_connections
 Discovery: list_tags, update_tag, forgotten_nodes, consolidate_node
 Utilities: get_stats, weekly_review, set_setting
+Skills: list_skills, load_skill, manage_skill
 
 ## Bindings (Env)
 
