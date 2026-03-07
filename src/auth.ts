@@ -47,16 +47,61 @@ export function renderAuthorizePage(oauthReqUrl: string): Response {
   input { width: 100%; padding: 10px; margin: 8px 0; box-sizing: border-box; font-size: 1rem; }
   button { width: 100%; padding: 12px; background: #000; color: #fff; border: none; font-size: 1rem; cursor: pointer; margin-top: 8px; }
   button:hover { background: #333; }
-  .error { color: red; font-size: 0.9rem; }
+  .saved-key { background: #f0f7f0; border: 1px solid #ccc; border-radius: 6px; padding: 12px; margin: 12px 0; }
+  .saved-key span { font-weight: 600; }
+  .saved-key button { margin-top: 6px; }
+  .forget { background: none; color: #999; font-size: 0.8rem; padding: 4px; margin-top: 4px; border: 1px solid #ddd; }
+  .forget:hover { color: #666; background: #f5f5f5; }
+  .save-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+  .save-row input[type="checkbox"] { width: auto; margin: 0; }
+  .save-row label { font-size: 0.9rem; color: #555; }
+  .save-row input[type="text"] { flex: 1; padding: 6px; font-size: 0.85rem; }
 </style></head>
 <body>
   <h1>MCP Brain</h1>
   <p>An application wants to access your brain.</p>
-  <form method="POST">
+  <div id="saved" style="display:none" class="saved-key">
+    <span id="savedName"></span>
+    <button type="button" id="useSaved">Use saved key</button>
+    <button type="button" class="forget" id="forgetKey">Forget</button>
+  </div>
+  <form method="POST" id="authForm">
     <input type="hidden" name="oauthReqUrl" value="${escaped}">
-    <input type="password" name="api_key" placeholder="Enter your API key" required autofocus>
+    <input type="password" name="api_key" id="apiKey" placeholder="Enter your API key" required autofocus>
+    <div class="save-row">
+      <input type="checkbox" id="saveCheck" checked>
+      <label for="saveCheck">Remember</label>
+      <input type="text" id="keyName" placeholder="Name (e.g. Claude.ai)">
+    </div>
     <button type="submit">Authorize</button>
   </form>
+  <script>
+    const STORAGE_KEY = 'mcpbrain_saved_key';
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    const form = document.getElementById('authForm');
+    const apiKeyInput = document.getElementById('apiKey');
+
+    if (saved) {
+      const el = document.getElementById('saved');
+      el.style.display = 'block';
+      document.getElementById('savedName').textContent = saved.name || 'Saved key';
+      document.getElementById('useSaved').onclick = function() {
+        apiKeyInput.value = saved.key;
+        form.submit();
+      };
+      document.getElementById('forgetKey').onclick = function() {
+        localStorage.removeItem(STORAGE_KEY);
+        el.style.display = 'none';
+      };
+    }
+
+    form.onsubmit = function() {
+      if (document.getElementById('saveCheck').checked && apiKeyInput.value) {
+        const name = document.getElementById('keyName').value || 'Default';
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ name: name, key: apiKeyInput.value }));
+      }
+    };
+  </script>
 </body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html" } });
 }
