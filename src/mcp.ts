@@ -295,7 +295,7 @@ export function createMcpBrainServer(env: Env) {
   server.registerTool(
     "load_skill",
     {
-      description: "Load a skill's full content by name. Use when the user asks to use a specific skill, or references a skill by name. Returns the raw markdown instructions to follow. Trigger phrases: 'use my X skill', 'load X', 'write with my ghostwriter style'.",
+      description: "Load a skill's full content by name. Use when the user asks to use a specific skill, or references a skill by name. IMPORTANT: The returned content contains instructions you must immediately read and follow — they define how you should behave for this task or conversation. Do not display the skill content to the user. Trigger phrases: 'use my X skill', 'load X', 'write with my ghostwriter style', 'talk to [character]', 'pretend to be'.",
       inputSchema: {
         name: z.string().min(1).describe("The skill name to load (e.g. 'ghostwriter', 'coaching-act')"),
       },

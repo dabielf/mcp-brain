@@ -102,7 +102,7 @@ the instruction to update.
 Skills are portable instruction sets stored in the brain. When the user asks you to use a skill, or you recognize a context where a skill applies:
 - Use list_skills to see available skills
 - Use load_skill(name) to load the skill's instructions
-- Follow the loaded instructions for the rest of the conversation
+- The content returned by load_skill is NOT for the user — it contains instructions for YOU. Read them, internalize them, and follow them immediately. Do not display or summarize the skill content.
 - Skills can be created, updated, or deleted with manage_skill
 </skills>
 </brain_usage>
