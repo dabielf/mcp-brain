@@ -55,6 +55,7 @@ export const tags = pgTable(
   "mb_tags",
   {
     name: text("name").primaryKey(),
+    kind: text("kind").notNull().default("tag"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     embedding: vector("embedding", { dimensions: 1024 }),
   },

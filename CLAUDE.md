@@ -12,7 +12,7 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 ## Structure
 
 - `src/index.ts` — entry point: OAuth provider, MCP handler
-- `src/mcp.ts` — MCP server with 12 tools
+- `src/mcp.ts` — MCP server with 14 tools
 - `src/nodes.ts` — node CRUD, auto-linking, search, stats, weekly review
 - `src/types.ts` — node type CRUD
 - `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
@@ -49,12 +49,12 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 - `mb_tags` — name (PK), embedding
 - `mb_node_tags` — node_id + tag_name (composite PK)
 
-## MCP Tools (13)
+## MCP Tools (14)
 
 Type management: create_type, list_types, update_type, delete_type
 Node CRUD: create_node, search_nodes, update_node, delete_node
 Graph: link_manager, explore_connections
-Discovery: list_tags, forgotten_nodes, consolidate_node
+Discovery: list_tags, update_tag, forgotten_nodes, consolidate_node
 Utilities: get_stats, weekly_review, set_setting
 
 ## Bindings (Env)

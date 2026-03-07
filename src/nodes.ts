@@ -429,25 +429,43 @@ export async function deleteNode(
 
 export async function listTags(
   type: string | null,
+  kind: string | null,
   db: Database
-): Promise<{ tags: { name: string; node_count: number }[] }> {
-  let rows;
+): Promise<{ tags: { name: string; kind: string; node_count: number }[] }> {
+  const conditions = [];
+  if (kind) conditions.push(eq(tags.kind, kind));
+
   if (type) {
-    rows = await db
-      .select({ name: nodeTags.tagName, count: count() })
+    const rows = await db
+      .select({ name: nodeTags.tagName, kind: tags.kind, count: count() })
       .from(nodeTags)
       .innerJoin(nodes, eq(nodeTags.nodeId, nodes.id))
-      .where(eq(nodes.type, type))
-      .groupBy(nodeTags.tagName)
+      .innerJoin(tags, eq(nodeTags.tagName, tags.name))
+      .where(conditions.length > 0 ? and(eq(nodes.type, type), ...conditions) : eq(nodes.type, type))
+      .groupBy(nodeTags.tagName, tags.kind)
       .orderBy(sql`count(*) DESC`);
-  } else {
-    rows = await db
-      .select({ name: nodeTags.tagName, count: count() })
-      .from(nodeTags)
-      .groupBy(nodeTags.tagName)
-      .orderBy(sql`count(*) DESC`);
+    return { tags: rows.map(r => ({ name: r.name, kind: r.kind, node_count: r.count })) };
   }
-  return { tags: rows.map(r => ({ name: r.name, node_count: r.count })) };
+
+  const rows = await db
+    .select({ name: nodeTags.tagName, kind: tags.kind, count: count() })
+    .from(nodeTags)
+    .innerJoin(tags, eq(nodeTags.tagName, tags.name))
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .groupBy(nodeTags.tagName, tags.kind)
+    .orderBy(sql`count(*) DESC`);
+  return { tags: rows.map(r => ({ name: r.name, kind: r.kind, node_count: r.count })) };
+}
+
+export async function updateTag(
+  tagName: string,
+  kind: string,
+  db: Database
+): Promise<{ ok: true; name: string; kind: string }> {
+  const [existing] = await db.select({ name: tags.name }).from(tags).where(eq(tags.name, tagName));
+  if (!existing) throw new Error(`Tag "${tagName}" not found`);
+  await db.update(tags).set({ kind }).where(eq(tags.name, tagName));
+  return { ok: true, name: tagName, kind };
 }
 
 export async function getStats(

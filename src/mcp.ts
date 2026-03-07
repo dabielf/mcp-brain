@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createDb } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
-import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, linkManager, weeklyReview, forgottenNodes, exploreConnections, consolidateNode } from "./nodes.js";
+import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, weeklyReview, forgottenNodes, exploreConnections, consolidateNode } from "./nodes.js";
 import { setSetting } from "./settings.js";
 
 export function createMcpBrainServer(env: Env) {
@@ -161,13 +161,29 @@ export function createMcpBrainServer(env: Env) {
   server.registerTool(
     "list_tags",
     {
-      description: "List all tags in the brain with their node count. Use before tagging a node to see what tags already exist, or when the user asks about categories, projects, or how things are organized. Optionally filter by node type to see e.g. which tags are used on actions vs thoughts.",
+      description: "List all tags in the brain with their node count and kind. Use before tagging a node to see what tags already exist, or when the user asks about categories, projects, or how things are organized. Filter by kind='project' to list all projects.",
       inputSchema: {
         type: z.string().optional().describe("Filter tags to only those used on this node type (e.g. 'action', 'thought')"),
+        kind: z.string().optional().describe("Filter by tag kind (e.g. 'project' to list only project tags, default shows all)"),
       },
     },
-    async ({ type }) => {
-      const result = await listTags(type ?? null, db);
+    async ({ type, kind }) => {
+      const result = await listTags(type ?? null, kind ?? null, db);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "update_tag",
+    {
+      description: "Update a tag's kind (e.g. mark a tag as a 'project'). Use when the user says a tag represents a project, or wants to categorize/reclassify a tag. Current kinds: 'tag' (default), 'project'.",
+      inputSchema: {
+        name: z.string().min(1).describe("The tag name to update"),
+        kind: z.string().min(1).describe("New kind for this tag (e.g. 'project', 'tag')"),
+      },
+    },
+    async ({ name, kind }) => {
+      const result = await updateTag(name, kind, db);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
