@@ -49,11 +49,12 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 - `mb_tags` — name (PK), embedding
 - `mb_node_tags` — node_id + tag_name (composite PK)
 
-## MCP Tools (12)
+## MCP Tools (13)
 
 Type management: create_type, list_types, update_type, delete_type
 Node CRUD: create_node, search_nodes, update_node, delete_node
-Graph: link_manager
+Graph: link_manager, explore_connections
+Discovery: list_tags, forgotten_nodes, consolidate_node
 Utilities: get_stats, weekly_review, set_setting
 
 ## Bindings (Env)

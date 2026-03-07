@@ -427,6 +427,29 @@ export async function deleteNode(
   return { ok: true, node_id: nodeId, deleted_type: existing.type, deleted_metadata: existing.metadata as Record<string, unknown> };
 }
 
+export async function listTags(
+  type: string | null,
+  db: Database
+): Promise<{ tags: { name: string; node_count: number }[] }> {
+  let rows;
+  if (type) {
+    rows = await db
+      .select({ name: nodeTags.tagName, count: count() })
+      .from(nodeTags)
+      .innerJoin(nodes, eq(nodeTags.nodeId, nodes.id))
+      .where(eq(nodes.type, type))
+      .groupBy(nodeTags.tagName)
+      .orderBy(sql`count(*) DESC`);
+  } else {
+    rows = await db
+      .select({ name: nodeTags.tagName, count: count() })
+      .from(nodeTags)
+      .groupBy(nodeTags.tagName)
+      .orderBy(sql`count(*) DESC`);
+  }
+  return { tags: rows.map(r => ({ name: r.name, node_count: r.count })) };
+}
+
 export async function getStats(
   db: Database
 ): Promise<{

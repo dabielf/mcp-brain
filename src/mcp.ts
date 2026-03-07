@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createDb } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
-import { createNode, searchNodes, updateNode, deleteNode, getStats, linkManager, weeklyReview, forgottenNodes, exploreConnections, consolidateNode } from "./nodes.js";
+import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, linkManager, weeklyReview, forgottenNodes, exploreConnections, consolidateNode } from "./nodes.js";
 import { setSetting } from "./settings.js";
 
 export function createMcpBrainServer(env: Env) {
@@ -154,6 +154,20 @@ export function createMcpBrainServer(env: Env) {
     },
     async ({ action, node_a_id, node_b_id, label, metadata }) => {
       const result = await linkManager(action, node_a_id, node_b_id, label ?? null, metadata as Record<string, unknown>, db, env);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "list_tags",
+    {
+      description: "List all tags in the brain with their node count. Use before tagging a node to see what tags already exist, or when the user asks about categories, projects, or how things are organized. Optionally filter by node type to see e.g. which tags are used on actions vs thoughts.",
+      inputSchema: {
+        type: z.string().optional().describe("Filter tags to only those used on this node type (e.g. 'action', 'thought')"),
+      },
+    },
+    async ({ type }) => {
+      const result = await listTags(type ?? null, db);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
