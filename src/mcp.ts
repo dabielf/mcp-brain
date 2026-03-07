@@ -177,14 +177,18 @@ export function createMcpBrainServer(env: Env) {
   server.registerTool(
     "update_tag",
     {
-      description: "Update a tag's kind (e.g. mark a tag as a 'project'). Use when the user says a tag represents a project, or wants to categorize/reclassify a tag. Current kinds: 'tag' (default), 'project'.",
+      description: "Update a tag's name or kind. Use to rename a misspelled tag, or mark a tag as a 'project'. Current kinds: 'tag' (default), 'project'. Trigger phrases: 'rename tag', 'fix tag name', 'mark as project'.",
       inputSchema: {
-        name: z.string().min(1).describe("The tag name to update"),
-        kind: z.string().min(1).describe("New kind for this tag (e.g. 'project', 'tag')"),
+        name: z.string().min(1).describe("The current tag name"),
+        new_name: z.string().min(1).optional().describe("New name for this tag (renames it everywhere)"),
+        kind: z.string().min(1).optional().describe("New kind for this tag (e.g. 'project', 'tag')"),
       },
     },
-    async ({ name, kind }) => {
-      const result = await updateTag(name, kind, db);
+    async ({ name, new_name, kind }) => {
+      if (!new_name && !kind) {
+        return { content: [{ type: "text", text: JSON.stringify({ error: "At least one of new_name or kind must be provided." }) }] };
+      }
+      const result = await updateTag(name, new_name ?? null, kind ?? null, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );

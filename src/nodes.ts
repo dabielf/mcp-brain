@@ -459,13 +459,33 @@ export async function listTags(
 
 export async function updateTag(
   tagName: string,
-  kind: string,
-  db: Database
+  newName: string | null,
+  kind: string | null,
+  db: Database,
+  env: Env
 ): Promise<{ ok: true; name: string; kind: string }> {
-  const [existing] = await db.select({ name: tags.name }).from(tags).where(eq(tags.name, tagName));
+  const [existing] = await db.select({ name: tags.name, kind: tags.kind }).from(tags).where(eq(tags.name, tagName));
   if (!existing) throw new Error(`Tag "${tagName}" not found`);
-  await db.update(tags).set({ kind }).where(eq(tags.name, tagName));
-  return { ok: true, name: tagName, kind };
+
+  let finalName = tagName;
+  let finalKind = existing.kind;
+
+  if (newName && newName !== tagName) {
+    const [conflict] = await db.select({ name: tags.name }).from(tags).where(eq(tags.name, newName));
+    if (conflict) throw new Error(`Tag "${newName}" already exists`);
+
+    const vector = await embed(newName, env);
+    await db.insert(tags).values({ name: newName, kind: kind ?? existing.kind, createdAt: new Date(), embedding: vector });
+    await db.update(nodeTags).set({ tagName: newName }).where(eq(nodeTags.tagName, tagName));
+    await db.delete(tags).where(eq(tags.name, tagName));
+    finalName = newName;
+    finalKind = kind ?? existing.kind;
+  } else if (kind) {
+    await db.update(tags).set({ kind }).where(eq(tags.name, tagName));
+    finalKind = kind;
+  }
+
+  return { ok: true, name: finalName, kind: finalKind };
 }
 
 export async function getStats(
