@@ -12,7 +12,7 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 ## Structure
 
 - `src/index.ts` — entry point: OAuth provider, MCP handler
-- `src/mcp.ts` — MCP server with 11 tools
+- `src/mcp.ts` — MCP server with 12 tools
 - `src/nodes.ts` — node CRUD, auto-linking, search, stats, weekly review
 - `src/types.ts` — node type CRUD
 - `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
@@ -22,6 +22,11 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 - `src/schema.ts` — Drizzle schema (5 tables with pgvector, prefixed mb_)
 - `src/database.ts` — Supabase connection
 - `src/env.ts` — Env interface, constants
+
+## Design Philosophy
+
+- **Agent-first design:** Every tool, parameter, and description is optimized for AI agent discoverability and natural use. The user interfaces with mcp-brain through conversation — the agent must intuitively know which tool to call and how. Fewer, more capable tools beat many specialized ones. Param names should be self-explanatory. Descriptions should include trigger phrases.
+- **Always ask: "how would an agent use this?"** before adding tools, params, or features.
 
 ## Key Patterns
 
@@ -44,12 +49,12 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 - `mb_tags` — name (PK), embedding
 - `mb_node_tags` — node_id + tag_name (composite PK)
 
-## MCP Tools (11)
+## MCP Tools (12)
 
 Type management: create_type, list_types, update_type, delete_type
 Node CRUD: create_node, search_nodes, update_node, delete_node
 Graph: link_manager
-Utilities: get_stats, weekly_review
+Utilities: get_stats, weekly_review, set_setting
 
 ## Bindings (Env)
 
