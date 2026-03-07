@@ -14,13 +14,15 @@ export function createMcpBrainServer(env: Env) {
   });
   const db = createDb(env.SUPABASE_DB_URL);
 
-  server.tool(
+  server.registerTool(
     "create_type",
-    "Define a new kind of node in the brain (e.g. 'recipe', 'goal', 'habit'). Check list_types first to see if an existing type fits. If the user is saving something that doesn't match any type, suggest creating a new one — describe what it would track and let them decide. Include a schema with a primary field and any relevant fields for the type.",
     {
-      name: z.string().min(1).describe("Type name (lowercase, e.g. 'person', 'book', 'action')"),
-      description: z.string().min(1).describe("What this type represents"),
-      schema: z.record(z.string(), z.unknown()).default({}).describe("Optional metadata schema defining expected fields"),
+      description: "Define a new kind of node in the brain (e.g. 'recipe', 'goal', 'habit'). Check list_types first to see if an existing type fits. If the user is saving something that doesn't match any type, suggest creating a new one — describe what it would track and let them decide. Include a schema with a primary field and any relevant fields for the type.",
+      inputSchema: {
+        name: z.string().min(1).describe("Type name (lowercase, e.g. 'person', 'book', 'action')"),
+        description: z.string().min(1).describe("What this type represents"),
+        schema: z.record(z.string(), z.unknown()).default({}).describe("Optional metadata schema defining expected fields"),
+      },
     },
     async ({ name, description, schema }) => {
       const result = await createType(name, description, schema as Record<string, unknown>, db, env);
@@ -28,23 +30,26 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "list_types",
-    "List all available node types with their schemas. Use before creating a node if you're unsure what types exist, or when the user asks 'what can I store' or 'what types are there'.",
-    {},
+    {
+      description: "List all available node types with their schemas. Use before creating a node if you're unsure what types exist, or when the user asks 'what can I store' or 'what types are there'.",
+    },
     async () => {
       const result = await listTypes(db);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
 
-  server.tool(
+  server.registerTool(
     "update_type",
-    "Update a node type's description or schema. Rarely needed — only use if the user explicitly asks to change what fields a type expects.",
     {
-      name: z.string().min(1).describe("The type name to update"),
-      description: z.string().optional().describe("New description"),
-      schema: z.record(z.string(), z.unknown()).optional().describe("New schema (replaces existing)"),
+      description: "Update a node type's description or schema. Rarely needed — only use if the user explicitly asks to change what fields a type expects.",
+      inputSchema: {
+        name: z.string().min(1).describe("The type name to update"),
+        description: z.string().optional().describe("New description"),
+        schema: z.record(z.string(), z.unknown()).optional().describe("New schema (replaces existing)"),
+      },
     },
     async ({ name, description, schema }) => {
       const result = await updateType(name, description ?? null, (schema as Record<string, unknown>) ?? null, db, env);
@@ -52,11 +57,13 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "delete_type",
-    "Delete a node type. Fails if any nodes of that type still exist. Rarely needed — only use if the user explicitly asks to remove a type.",
     {
-      name: z.string().min(1).describe("The type name to delete"),
+      description: "Delete a node type. Fails if any nodes of that type still exist. Rarely needed — only use if the user explicitly asks to remove a type.",
+      inputSchema: {
+        name: z.string().min(1).describe("The type name to delete"),
+      },
     },
     async ({ name }) => {
       const result = await deleteType(name, db);
@@ -64,13 +71,15 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "create_node",
-    "Save something to the user's brain. Use whenever the user says 'remember this', 'save this', 'note that', 'add a task', or shares any idea, fact, person, bookmark, or task they want stored. Each type has a primary metadata field (e.g. 'content' for thoughts/actions, 'name' for people, 'title' for books/bookmarks). Auto-deduplicates, resolves tags, and auto-links to related nodes. Always share what was created (new vs deduped) so the user knows.",
     {
-      type: z.string().min(1).describe("Node type (must exist — use list_types to check, create_type to add)"),
-      metadata: z.record(z.string(), z.unknown()).describe("Node data — must include the type's primary field (e.g. content, name, title)"),
-      tags: z.array(z.string()).default([]).describe("Tags for this node (auto-deduped)"),
+      description: "Save something to the user's brain. Use whenever the user says 'remember this', 'save this', 'note that', 'add a task', or shares any idea, fact, person, bookmark, or task they want stored. Each type has a primary metadata field (e.g. 'content' for thoughts/actions, 'name' for people, 'title' for books/bookmarks). Auto-deduplicates, resolves tags, and auto-links to related nodes. Always share what was created (new vs deduped) so the user knows.",
+      inputSchema: {
+        type: z.string().min(1).describe("Node type (must exist — use list_types to check, create_type to add)"),
+        metadata: z.record(z.string(), z.unknown()).describe("Node data — must include the type's primary field (e.g. content, name, title)"),
+        tags: z.array(z.string()).default([]).describe("Tags for this node (auto-deduped)"),
+      },
     },
     async ({ type, metadata, tags }) => {
       const result = await createNode(type, metadata as Record<string, unknown>, tags, db, env);
@@ -78,17 +87,19 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "search_nodes",
-    "Search the user's personal knowledge graph. Use whenever the user asks about their own ideas, projects, people they know, tasks, saved links, books, or anything they may have previously recorded. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect to other nodes. Also supports chronological browsing — use sort='newest' to find recent items, optionally with a query to filter. Trigger phrases: 'what did I save recently', 'latest thoughts about', 'what was I working on yesterday', 'show me recent', 'newest'.",
     {
-      query: z.string().optional().describe("Search query (works in French and English). Optional when sort is 'newest' or 'oldest'"),
-      type: z.string().optional().describe("Filter by node type"),
-      tags: z.array(z.string()).optional().describe("Filter by tags (returns nodes that have at least one of these tags)"),
-      limit: z.coerce.number().min(1).max(50).default(10).describe("Max results"),
-      include_links: z.boolean().default(false).describe("Include linked nodes in results (default: false for faster, lighter responses)"),
-      sort: z.enum(["relevance", "newest", "oldest"]).default("relevance").describe("Sort order: 'relevance' (semantic, default), 'newest', or 'oldest' (chronological)"),
-      since: z.string().optional().describe("Only return nodes created on or after this ISO date (e.g. '2026-03-06'). Requires timezone to be configured via set_setting."),
+      description: "Search the user's personal knowledge graph. Use whenever the user asks about their own ideas, projects, people they know, tasks, saved links, books, or anything they may have previously recorded. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect to other nodes. Also supports chronological browsing — use sort='newest' to find recent items, optionally with a query to filter. Trigger phrases: 'what did I save recently', 'latest thoughts about', 'what was I working on yesterday', 'show me recent', 'newest'.",
+      inputSchema: {
+        query: z.string().optional().describe("Search query (works in French and English). Optional when sort is 'newest' or 'oldest'"),
+        type: z.string().optional().describe("Filter by node type"),
+        tags: z.array(z.string()).optional().describe("Filter by tags (returns nodes that have at least one of these tags)"),
+        limit: z.coerce.number().min(1).max(50).default(10).describe("Max results"),
+        include_links: z.boolean().default(false).describe("Include linked nodes in results (default: false for faster, lighter responses)"),
+        sort: z.enum(["relevance", "newest", "oldest"]).default("relevance").describe("Sort order: 'relevance' (semantic, default), 'newest', or 'oldest' (chronological)"),
+        since: z.string().optional().describe("Only return nodes created on or after this ISO date (e.g. '2026-03-06'). Requires timezone to be configured via set_setting."),
+      },
     },
     async ({ query, type, tags, limit, include_links, sort, since }) => {
       if (sort === "relevance" && !query) {
@@ -99,13 +110,15 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "update_node",
-    "Update a node's metadata or tags. Use when the user wants to correct, enrich, or change details on something already saved — e.g. mark an action as resolved, add context to a thought, update a person's info. Metadata is merged (new fields added, existing updated). Tags are replaced if provided. Re-embeds automatically.",
     {
-      node_id: z.string().describe("The node ID to update"),
-      metadata: z.record(z.string(), z.unknown()).optional().describe("Metadata fields to add/update (merged with existing)"),
-      tags: z.array(z.string()).optional().describe("New tags (replaces all existing tags)"),
+      description: "Update a node's metadata or tags. Use when the user wants to correct, enrich, or change details on something already saved — e.g. mark an action as resolved, add context to a thought, update a person's info. Metadata is merged (new fields added, existing updated). Tags are replaced if provided. Re-embeds automatically.",
+      inputSchema: {
+        node_id: z.string().describe("The node ID to update"),
+        metadata: z.record(z.string(), z.unknown()).optional().describe("Metadata fields to add/update (merged with existing)"),
+        tags: z.array(z.string()).optional().describe("New tags (replaces all existing tags)"),
+      },
     },
     async ({ node_id, metadata, tags }) => {
       const result = await updateNode(node_id, (metadata as Record<string, unknown>) ?? null, tags ?? null, db, env);
@@ -113,11 +126,13 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "delete_node",
-    "Permanently delete a node and all its links and tags. Use when the user explicitly asks to remove something from the brain. Deletes one node at a time — do not loop or batch.",
     {
-      node_id: z.string().describe("The node ID to delete"),
+      description: "Permanently delete a node and all its links and tags. Use when the user explicitly asks to remove something from the brain. Deletes one node at a time — do not loop or batch.",
+      inputSchema: {
+        node_id: z.string().describe("The node ID to delete"),
+      },
     },
     async ({ node_id }) => {
       const result = await deleteNode(node_id, db);
@@ -125,15 +140,17 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "link_manager",
-    "Manually create or remove a link between two nodes. Use when the user says two things are related and auto-linking missed the connection, when they want to label a specific relationship (e.g. 'authored_by', 'recommended_by'), or when they want to disconnect wrongly linked nodes.",
     {
-      action: z.enum(["link", "unlink"]).describe("'link' to connect, 'unlink' to disconnect"),
-      node_a_id: z.string().describe("First node ID"),
-      node_b_id: z.string().describe("Second node ID"),
-      label: z.string().optional().describe("Optional label for the link (e.g. 'recommended_by', 'authored_by')"),
-      metadata: z.record(z.string(), z.unknown()).default({}).describe("Optional metadata on the link"),
+      description: "Manually create or remove a link between two nodes. Use when the user says two things are related and auto-linking missed the connection, when they want to label a specific relationship (e.g. 'authored_by', 'recommended_by'), or when they want to disconnect wrongly linked nodes.",
+      inputSchema: {
+        action: z.enum(["link", "unlink"]).describe("'link' to connect, 'unlink' to disconnect"),
+        node_a_id: z.string().describe("First node ID"),
+        node_b_id: z.string().describe("Second node ID"),
+        label: z.string().optional().describe("Optional label for the link (e.g. 'recommended_by', 'authored_by')"),
+        metadata: z.record(z.string(), z.unknown()).default({}).describe("Optional metadata on the link"),
+      },
     },
     async ({ action, node_a_id, node_b_id, label, metadata }) => {
       const result = await linkManager(action, node_a_id, node_b_id, label ?? null, metadata as Record<string, unknown>, db, env);
@@ -141,32 +158,36 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "get_stats",
-    "Show brain statistics: total nodes by type, total links, total tags. Use when the user asks 'how's my brain', 'give me an overview', 'how much have I saved', or wants a high-level summary.",
-    {},
+    {
+      description: "Show brain statistics: total nodes by type, total links, total tags. Use when the user asks 'how's my brain', 'give me an overview', 'how much have I saved', or wants a high-level summary.",
+    },
     async () => {
       const result = await getStats(db);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
 
-  server.tool(
+  server.registerTool(
     "weekly_review",
-    "Generate a weekly summary: recent nodes, unresolved actions, most accessed nodes, forgotten nodes, and brain stats. Use when the user asks for a recap, review, 'what's been going on', or wants to reflect on their week.",
-    {},
+    {
+      description: "Generate a weekly summary: recent nodes, unresolved actions, most accessed nodes, forgotten nodes, and brain stats. Use when the user asks for a recap, review, 'what's been going on', or wants to reflect on their week.",
+    },
     async () => {
       const result = await weeklyReview(db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
 
-  server.tool(
+  server.registerTool(
     "forgotten_nodes",
-    "Surface neglected or forgotten nodes — things saved but never revisited, or not accessed in a long time. Use when the user asks 'what am I forgetting?', 'what did I save a while ago?', 'surprise me', or wants to rediscover old ideas, bookmarks, or tasks.",
     {
-      type: z.string().optional().describe("Filter by node type (e.g. 'bookmark', 'thought')"),
-      limit: z.coerce.number().min(1).max(50).default(10).describe("Max results"),
+      description: "Surface neglected or forgotten nodes — things saved but never revisited, or not accessed in a long time. Use when the user asks 'what am I forgetting?', 'what did I save a while ago?', 'surprise me', or wants to rediscover old ideas, bookmarks, or tasks.",
+      inputSchema: {
+        type: z.string().optional().describe("Filter by node type (e.g. 'bookmark', 'thought')"),
+        limit: z.coerce.number().min(1).max(50).default(10).describe("Max results"),
+      },
     },
     async ({ type, limit }) => {
       const result = await forgottenNodes(type ?? null, limit, db);
@@ -174,11 +195,13 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "consolidate_node",
-    "Enrich a node's metadata by extracting facts from all its linked nodes. Use when a node's profile is sparse but has rich connections — e.g. a person with many linked thoughts but only a name. Also use when the user asks to 'build a profile', 'consolidate', or 'tell me everything about' something and the node's metadata is thin.",
     {
-      node_id: z.string().describe("The node ID to consolidate"),
+      description: "Enrich a node's metadata by extracting facts from all its linked nodes. Use when a node's profile is sparse but has rich connections — e.g. a person with many linked thoughts but only a name. Also use when the user asks to 'build a profile', 'consolidate', or 'tell me everything about' something and the node's metadata is thin.",
+      inputSchema: {
+        node_id: z.string().describe("The node ID to consolidate"),
+      },
     },
     async ({ node_id }) => {
       const result = await consolidateNode(node_id, db, env);
@@ -186,12 +209,14 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "set_setting",
-    "Set a brain configuration value. Currently supports: timezone (IANA format, e.g. 'Indian/Reunion', 'America/New_York', 'Europe/Paris'). Set timezone so the brain can correctly interpret date-based queries like 'what did I save yesterday'. The user only needs to set this once.",
     {
-      key: z.enum(["timezone"]).describe("Setting key to update"),
-      value: z.string().describe("Setting value (for timezone: IANA timezone string, e.g. 'Indian/Reunion')"),
+      description: "Set a brain configuration value. Currently supports: timezone (IANA format, e.g. 'Indian/Reunion', 'America/New_York', 'Europe/Paris'). Set timezone so the brain can correctly interpret date-based queries like 'what did I save yesterday'. The user only needs to set this once.",
+      inputSchema: {
+        key: z.enum(["timezone"]).describe("Setting key to update"),
+        value: z.string().describe("Setting value (for timezone: IANA timezone string, e.g. 'Indian/Reunion')"),
+      },
     },
     async ({ key, value }) => {
       if (key === "timezone") {
@@ -207,15 +232,17 @@ export function createMcpBrainServer(env: Env) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "explore_connections",
-    "Explore a node's connections in detail. Use when the user wants to see how something relates to other ideas, find weak or creative associations, or understand the full context around a node. Sort by 'weakest' to find surprising or forgotten connections.",
     {
-      node_id: z.string().describe("The node ID to explore connections for"),
-      sort: z.enum(["strongest", "weakest"]).default("strongest").describe("Sort order for connections"),
-      min_score: z.coerce.number().min(0).max(1).optional().describe("Minimum link score filter"),
-      max_score: z.coerce.number().min(0).max(1).optional().describe("Maximum link score filter"),
-      limit: z.coerce.number().min(1).max(50).default(20).describe("Max connections to return"),
+      description: "Explore a node's connections in detail. Use when the user wants to see how something relates to other ideas, find weak or creative associations, or understand the full context around a node. Sort by 'weakest' to find surprising or forgotten connections.",
+      inputSchema: {
+        node_id: z.string().describe("The node ID to explore connections for"),
+        sort: z.enum(["strongest", "weakest"]).default("strongest").describe("Sort order for connections"),
+        min_score: z.coerce.number().min(0).max(1).optional().describe("Minimum link score filter"),
+        max_score: z.coerce.number().min(0).max(1).optional().describe("Maximum link score filter"),
+        limit: z.coerce.number().min(1).max(50).default(20).describe("Max connections to return"),
+      },
     },
     async ({ node_id, sort, min_score, max_score, limit }) => {
       const result = await exploreConnections(node_id, sort, min_score ?? null, max_score ?? null, limit, db);
