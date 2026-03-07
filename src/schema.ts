@@ -79,3 +79,18 @@ export const settings = pgTable("mb_settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").$type<unknown>().notNull(),
 });
+
+export const skills = pgTable(
+  "mb_skills",
+  {
+    name: text("name").primaryKey(),
+    description: text("description").notNull(),
+    content: text("content").notNull(),
+    embedding: vector("embedding", { dimensions: 1024 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("mb_skills_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
+  ]
+);
