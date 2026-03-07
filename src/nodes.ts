@@ -933,3 +933,57 @@ ${primaryField ? `- Do not modify the primary field "${primaryField}"` : ""}
     linked_nodes_read: linkedNodes.length,
   };
 }
+
+export async function batchUpdate(
+  nodeIds: string[],
+  addTagNames: string[],
+  removeTagNames: string[],
+  db: Database,
+  env: Env
+): Promise<{
+  ok: true;
+  updated: number;
+  skipped: string[];
+  tags_added: string[];
+  tags_removed: string[];
+}> {
+  // Validate which nodes exist
+  const existing = await db
+    .select({ id: nodes.id })
+    .from(nodes)
+    .where(inArray(nodes.id, nodeIds));
+  const validIds = existing.map((r) => r.id);
+  const skipped = nodeIds.filter((id) => !validIds.includes(id));
+
+  if (validIds.length === 0) {
+    return { ok: true, updated: 0, skipped, tags_added: [], tags_removed: [] };
+  }
+
+  // Add tags
+  const resolvedAddTags: string[] = [];
+  for (const tag of addTagNames) {
+    const resolved = await resolveTag(tag, db, env);
+    resolvedAddTags.push(resolved.name);
+    for (const nodeId of validIds) {
+      await db
+        .insert(nodeTags)
+        .values({ nodeId, tagName: resolved.name })
+        .onConflictDoNothing();
+    }
+  }
+
+  // Remove tags
+  for (const tag of removeTagNames) {
+    await db
+      .delete(nodeTags)
+      .where(and(inArray(nodeTags.nodeId, validIds), eq(nodeTags.tagName, tag)));
+  }
+
+  return {
+    ok: true,
+    updated: validIds.length,
+    skipped,
+    tags_added: resolvedAddTags,
+    tags_removed: removeTagNames,
+  };
+}
