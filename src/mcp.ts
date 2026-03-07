@@ -5,6 +5,7 @@ import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
 import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, weeklyReview, forgottenNodes, exploreConnections, consolidateNode } from "./nodes.js";
 import { setSetting } from "./settings.js";
+import { listSkills, loadSkill, manageSkill } from "./skills.js";
 
 export function createMcpBrainServer(env: Env) {
   const server = new McpServer({
@@ -276,6 +277,48 @@ export function createMcpBrainServer(env: Env) {
     },
     async ({ node_id, sort, min_score, max_score, limit }) => {
       const result = await exploreConnections(node_id, sort, min_score ?? null, max_score ?? null, limit, db);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "list_skills",
+    {
+      description: "List all available skills with their descriptions. Use when the user asks 'what skills do I have', 'show my skills', or when you need to know what skills exist before loading one.",
+    },
+    async () => {
+      const result = await listSkills(db);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "load_skill",
+    {
+      description: "Load a skill's full content by name. Use when the user asks to use a specific skill, or references a skill by name. Returns the raw markdown instructions to follow. Trigger phrases: 'use my X skill', 'load X', 'write with my ghostwriter style'.",
+      inputSchema: {
+        name: z.string().min(1).describe("The skill name to load (e.g. 'ghostwriter', 'coaching-act')"),
+      },
+    },
+    async ({ name }) => {
+      const result = await loadSkill(name, db);
+      return { content: [{ type: "text", text: result.content }] };
+    }
+  );
+
+  server.registerTool(
+    "manage_skill",
+    {
+      description: "Create, update, or delete a skill. Use when the user wants to save a new skill, modify an existing one, or remove one they no longer need.",
+      inputSchema: {
+        action: z.enum(["create", "update", "delete"]).describe("The action to perform"),
+        name: z.string().min(1).describe("Skill name (lowercase slug, e.g. 'ghostwriter', 'coaching-act')"),
+        description: z.string().optional().describe("Short description of what the skill does (required for create)"),
+        content: z.string().optional().describe("The full markdown content of the skill (required for create)"),
+      },
+    },
+    async ({ action, name, description, content }) => {
+      const result = await manageSkill(action, name, description ?? null, content ?? null, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
