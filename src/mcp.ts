@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createDb } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
-import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, weeklyReview, forgottenNodes, exploreConnections, consolidateNode, batchUpdate } from "./nodes.js";
+import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, forgottenNodes, exploreConnections, consolidateNode, batchUpdate } from "./nodes.js";
 import { setSetting } from "./settings.js";
 import { listSkills, loadSkill, manageSkill } from "./skills.js";
 
@@ -200,17 +200,6 @@ export function createMcpBrainServer(env: Env) {
     },
     async () => {
       const result = await getStats(db);
-      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
-    }
-  );
-
-  server.registerTool(
-    "weekly_review",
-    {
-      description: "Generate a weekly summary: recent nodes, unresolved actions, most accessed nodes, forgotten nodes, and brain stats. Use when the user asks for a recap, review, 'what's been going on', or wants to reflect on their week.",
-    },
-    async () => {
-      const result = await weeklyReview(db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
