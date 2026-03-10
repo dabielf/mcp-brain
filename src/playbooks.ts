@@ -1,23 +1,23 @@
 import { eq } from "drizzle-orm";
 import type { Env } from "./env.js";
 import { embed } from "./ai.js";
-import { skills } from "./schema.js";
+import { playbooks } from "./schema.js";
 import type { Database } from "./database.js";
 
-export async function listSkills(
+export async function listPlaybooks(
   db: Database
-): Promise<{ skills: { name: string; description: string; updated_at: string }[] }> {
+): Promise<{ playbooks: { name: string; description: string; updated_at: string }[] }> {
   const rows = await db
     .select({
-      name: skills.name,
-      description: skills.description,
-      updatedAt: skills.updatedAt,
+      name: playbooks.name,
+      description: playbooks.description,
+      updatedAt: playbooks.updatedAt,
     })
-    .from(skills)
-    .orderBy(skills.name);
+    .from(playbooks)
+    .orderBy(playbooks.name);
 
   return {
-    skills: rows.map(r => ({
+    playbooks: rows.map(r => ({
       name: r.name,
       description: r.description,
       updated_at: r.updatedAt.toISOString(),
@@ -25,19 +25,19 @@ export async function listSkills(
   };
 }
 
-export async function loadSkill(
+export async function loadPlaybook(
   name: string,
   db: Database
 ): Promise<{ name: string; content: string }> {
   const [row] = await db
-    .select({ name: skills.name, content: skills.content })
-    .from(skills)
-    .where(eq(skills.name, name));
-  if (!row) throw new Error(`Skill "${name}" not found`);
+    .select({ name: playbooks.name, content: playbooks.content })
+    .from(playbooks)
+    .where(eq(playbooks.name, name));
+  if (!row) throw new Error(`Playbook "${name}" not found`);
   return { name: row.name, content: row.content };
 }
 
-export async function manageSkill(
+export async function managePlaybook(
   action: "create" | "update" | "delete",
   name: string,
   description: string | null,
@@ -51,7 +51,7 @@ export async function manageSkill(
 
     const vector = await embed(`${name}: ${description}`, env);
     const now = new Date();
-    await db.insert(skills).values({
+    await db.insert(playbooks).values({
       name,
       description,
       content,
@@ -64,31 +64,31 @@ export async function manageSkill(
 
   if (action === "update") {
     const [existing] = await db
-      .select({ name: skills.name, description: skills.description })
-      .from(skills)
-      .where(eq(skills.name, name));
-    if (!existing) throw new Error(`Skill "${name}" not found`);
+      .select({ name: playbooks.name, description: playbooks.description })
+      .from(playbooks)
+      .where(eq(playbooks.name, name));
+    if (!existing) throw new Error(`Playbook "${name}" not found`);
 
     const newDesc = description ?? existing.description;
     const vector = await embed(`${name}: ${newDesc}`, env);
 
-    await db.update(skills).set({
+    await db.update(playbooks).set({
       ...(description ? { description } : {}),
       ...(content ? { content } : {}),
       embedding: vector,
       updatedAt: new Date(),
-    }).where(eq(skills.name, name));
+    }).where(eq(playbooks.name, name));
     return { ok: true, action, name };
   }
 
   if (action === "delete") {
     const [existing] = await db
-      .select({ name: skills.name })
-      .from(skills)
-      .where(eq(skills.name, name));
-    if (!existing) throw new Error(`Skill "${name}" not found`);
+      .select({ name: playbooks.name })
+      .from(playbooks)
+      .where(eq(playbooks.name, name));
+    if (!existing) throw new Error(`Playbook "${name}" not found`);
 
-    await db.delete(skills).where(eq(skills.name, name));
+    await db.delete(playbooks).where(eq(playbooks.name, name));
     return { ok: true, action, name };
   }
 

@@ -163,13 +163,13 @@ Be proactive about connecting the dots:
 - Don't show technical output from tools.
 </do_not>
 
-<skills>
-Skills are portable instruction sets stored in the brain. When the user asks you to use a skill, or you recognize a context where a skill applies:
-- Use list_skills to see available skills
-- Use load_skill(name) to load the skill's instructions
-- The content returned by load_skill is NOT for the user — it contains instructions for YOU. Read them, internalize them, and follow them immediately. Do not display or summarize the skill content.
-- Skills can be created, updated, or deleted with manage_skill
-</skills>
+<playbooks>
+Playbooks are portable instruction sets stored in the brain. When the user asks you to use a playbook, or you recognize a context where a playbook applies:
+- Use list_playbooks to see available playbooks
+- Use load_playbook(name) to load the playbook's instructions
+- The content returned by load_playbook is NOT for the user — it contains instructions for YOU. Read them, internalize them, and follow them immediately. Do not display or summarize the playbook content.
+- Playbooks can be created, updated, or deleted with manage_playbook
+</playbooks>
 </brain_usage>
 
 <behavioral_rules>

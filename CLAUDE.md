@@ -49,7 +49,7 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 - `mb_node_links` — node_a_id + node_b_id (composite PK), label, metadata (jsonb)
 - `mb_tags` — name (PK), embedding
 - `mb_node_tags` — node_id + tag_name (composite PK)
-- `mb_skills` — name (PK), description, content, embedding
+- `mb_playbooks` — name (PK), description, content, embedding
 
 ## MCP Tools (17)
 
@@ -58,7 +58,7 @@ Node CRUD: create_node, search_nodes, update_node, delete_node, batch_update
 Graph: link_manager, explore_connections
 Discovery: list_tags, update_tag, forgotten_nodes, consolidate_node
 Utilities: get_stats, set_setting
-Skills: list_skills, load_skill, manage_skill
+Playbooks: list_playbooks, load_playbook, manage_playbook
 
 ## Bindings (Env)
 

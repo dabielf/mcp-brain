@@ -81,8 +81,8 @@ export const settings = pgTable("mb_settings", {
   value: jsonb("value").$type<unknown>().notNull(),
 });
 
-export const skills = pgTable(
-  "mb_skills",
+export const playbooks = pgTable(
+  "mb_playbooks",
   {
     name: text("name").primaryKey(),
     description: text("description").notNull(),
@@ -92,6 +92,6 @@ export const skills = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   (table) => [
-    index("mb_skills_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
+    index("mb_playbooks_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
   ]
 );

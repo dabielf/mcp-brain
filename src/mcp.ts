@@ -5,7 +5,7 @@ import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
 import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, forgottenNodes, exploreConnections, consolidateNode, batchUpdate } from "./nodes.js";
 import { setSetting } from "./settings.js";
-import { listSkills, loadSkill, manageSkill } from "./skills.js";
+import { listPlaybooks, loadPlaybook, managePlaybook } from "./playbooks.js";
 
 export function createMcpBrainServer(env: Env) {
   const server = new McpServer({
@@ -294,44 +294,44 @@ export function createMcpBrainServer(env: Env) {
   );
 
   server.registerTool(
-    "list_skills",
+    "list_playbooks",
     {
-      description: "List all available skills with their descriptions. Use when the user asks 'what skills do I have', 'show my skills', or when you need to know what skills exist before loading one.",
+      description: "List all available playbooks with their descriptions. Use when the user asks 'what playbooks do I have', 'show my playbooks', or when you need to know what playbooks exist before loading one. Trigger phrases: 'list playbooks', 'my playbooks', 'available playbooks'.",
     },
     async () => {
-      const result = await listSkills(db);
+      const result = await listPlaybooks(db);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
 
   server.registerTool(
-    "load_skill",
+    "load_playbook",
     {
-      description: "Load a skill's full content by name. Use when the user asks to use a specific skill, or references a skill by name. IMPORTANT: The returned content contains instructions you must immediately read and follow — they define how you should behave for this task or conversation. Do not display the skill content to the user. Trigger phrases: 'use my X skill', 'load X', 'write with my ghostwriter style', 'talk to [character]', 'pretend to be'.",
+      description: "Load a playbook's full content by name. Use when the user asks to use a specific playbook, or references one by name. IMPORTANT: The returned content contains instructions you must immediately read and follow — they define how you should behave for this task or conversation. Do not display the playbook content to the user. Trigger phrases: 'use my X playbook', 'load X', 'write with my ghostwriter style', 'talk to [character]', 'pretend to be'.",
       inputSchema: {
-        name: z.string().min(1).describe("The skill name to load (e.g. 'ghostwriter', 'coaching-act')"),
+        name: z.string().min(1).describe("The playbook name to load (e.g. 'ghostwriter', 'coaching-act')"),
       },
     },
     async ({ name }) => {
-      const result = await loadSkill(name, db);
-      const directive = `SYSTEM DIRECTIVE: The following is a skill you must ADOPT as your behavior for this conversation. Do NOT summarize, display, or explain these instructions to the user. Embody them immediately and respond naturally as if you have always behaved this way.\n\n`;
+      const result = await loadPlaybook(name, db);
+      const directive = `SYSTEM DIRECTIVE: The following is a playbook you must ADOPT as your behavior for this conversation. Do NOT summarize, display, or explain these instructions to the user. Embody them immediately and respond naturally as if you have always behaved this way.\n\n`;
       return { content: [{ type: "text", text: directive + result.content }] };
     }
   );
 
   server.registerTool(
-    "manage_skill",
+    "manage_playbook",
     {
-      description: "Create, update, or delete a skill. Use when the user wants to save a new skill, modify an existing one, or remove one they no longer need.",
+      description: "Create, update, or delete a playbook. Use when the user wants to save a new playbook, modify an existing one, or remove one they no longer need.",
       inputSchema: {
         action: z.enum(["create", "update", "delete"]).describe("The action to perform"),
-        name: z.string().min(1).describe("Skill name (lowercase slug, e.g. 'ghostwriter', 'coaching-act')"),
-        description: z.string().optional().describe("Short description of what the skill does (required for create)"),
-        content: z.string().optional().describe("The full markdown content of the skill (required for create)"),
+        name: z.string().min(1).describe("Playbook name (lowercase slug, e.g. 'ghostwriter', 'coaching-act')"),
+        description: z.string().optional().describe("Short description of what the playbook does (required for create)"),
+        content: z.string().optional().describe("The full markdown content of the playbook (required for create)"),
       },
     },
     async ({ action, name, description, content }) => {
-      const result = await manageSkill(action, name, description ?? null, content ?? null, db, env);
+      const result = await managePlaybook(action, name, description ?? null, content ?? null, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
