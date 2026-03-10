@@ -11,6 +11,3 @@ export const DEDUP_AUTO_MERGE = 0.85;
 export const DEDUP_LLM_THRESHOLD = 0.5;
 export const DUPLICATE_THRESHOLD = 0.92;
 
-// Auto-link thresholds
-export const AUTO_LINK_MIN = 0.5;
-export const AUTO_LINK_MAX = 0.92;

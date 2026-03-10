@@ -25,6 +25,7 @@ export const nodes = pgTable(
     embedding: vector("embedding", { dimensions: 1024 }),
     accessCount: integer("access_count").notNull().default(0),
     lastAccessed: timestamp("last_accessed", { withTimezone: true }),
+    consolidatedAt: timestamp("consolidated_at", { withTimezone: true }),
   },
   (table) => [
     index("mb_nodes_type_idx").on(table.type),

@@ -1,7 +1,6 @@
 import { eq, sql, and, or, count, inArray } from "drizzle-orm";
 import { cosineDistance } from "drizzle-orm";
 import type { Env } from "./env.js";
-import { AUTO_LINK_MIN, AUTO_LINK_MAX } from "./env.js";
 import { embed, extractAiText, cleanJsonResponse } from "./ai.js";
 import { resolveNode, resolveTag } from "./dedup.js";
 import { getSetting } from "./settings.js";
@@ -23,6 +22,7 @@ export async function createNode(
   tags: string[];
   links: string[];
 }> {
+  const t0 = Date.now();
   const [typeRow] = await db
     .select({ name: nodeTypes.name, schema: nodeTypes.schema })
     .from(nodeTypes)
@@ -49,64 +49,14 @@ export async function createNode(
       .onConflictDoNothing();
   }
 
-  const primaryField = getPrimaryField(schema);
-  const nodeLabel = primaryField ? String(metadata[primaryField] ?? "") : JSON.stringify(metadata);
-
-  const autoLinks: string[] = [];
-  if (result.created) {
-    const embedText = buildEmbedText(type, metadata, schema);
-    const vector = await embed(embedText, env);
-
-    const similarity = sql<number>`1 - (${cosineDistance(nodes.embedding, vector)})`;
-    const related = await db
-      .select({
-        id: nodes.id,
-        score: similarity,
-      })
-      .from(nodes)
-      .where(sql`${nodes.id} != ${result.id}`)
-      .orderBy(cosineDistance(nodes.embedding, vector))
-      .limit(10);
-
-    const toLink = related.filter(r => r.score >= AUTO_LINK_MIN && r.score < AUTO_LINK_MAX);
-
-    for (const r of toLink) {
-      await db.insert(nodeLinks).values({
-        nodeAId: result.id,
-        nodeBId: r.id,
-        label: null,
-        metadata: {},
-        score: r.score,
-        createdAt: new Date(),
-      }).onConflictDoNothing();
-
-      autoLinks.push(r.id);
-    }
-
-    // Auto-consolidate linked entity-type nodes
-    if (autoLinks.length > 0) {
-      const consolidateTypes = (await getSetting<string[]>("auto_consolidate_types", db, env)) ?? [];
-      if (consolidateTypes.length > 0) {
-        const linkedNodeRows = await db
-          .select({ id: nodes.id, type: nodes.type })
-          .from(nodes)
-          .where(inArray(nodes.id, autoLinks));
-        for (const ln of linkedNodeRows) {
-          if (consolidateTypes.includes(ln.type)) {
-            await consolidateNode(ln.id, db, env);
-          }
-        }
-      }
-    }
-  }
-
+  console.log(JSON.stringify({ event: "perf", op: "create_node", created: result.created, tags: resolvedTags.length, ms: Date.now() - t0 }));
   return {
     id: result.id,
     type: result.type,
     metadata: result.metadata,
     created: result.created,
     tags: resolvedTags,
-    links: autoLinks,
+    links: [],
   };
 }
 
@@ -253,28 +203,44 @@ export async function searchNodes(
     sinceDate = new Date(naive.getTime() - offsetMs);
   }
 
-  const conditions = [];
+  const conditions: ReturnType<typeof eq>[] = [];
   if (type) conditions.push(eq(nodes.type, type));
-  if (sinceDate) conditions.push(sql`${nodes.createdAt} >= ${sinceDate.toISOString()}::timestamptz`);
+  if (sinceDate) conditions.push(sql`${nodes.createdAt} >= ${sinceDate.toISOString()}::timestamptz` as any);
+
+  const hasTagFilter = tagFilter && tagFilter.length > 0;
+
+  const selectFields = {
+    id: nodes.id,
+    type: nodes.type,
+    metadata: nodes.metadata,
+    createdAt: nodes.createdAt,
+    accessCount: nodes.accessCount,
+    lastAccessed: nodes.lastAccessed,
+  };
+
+  const t0 = Date.now();
 
   // Path A: Chronological browse (sort != "relevance" AND query is null)
   if (sort !== "relevance" && !query) {
-    const rows = await db
-      .select({
-        id: nodes.id,
-        type: nodes.type,
-        metadata: nodes.metadata,
-        createdAt: nodes.createdAt,
-        accessCount: nodes.accessCount,
-        lastAccessed: nodes.lastAccessed,
-      })
-      .from(nodes)
-      .where(conditions.length > 0 ? and(...conditions) : undefined)
+    let q;
+    if (hasTagFilter) {
+      q = db.select(selectFields)
+        .from(nodes)
+        .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
+        .where(and(inArray(nodeTags.tagName, tagFilter!), ...conditions))
+        .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.createdAt, nodes.embedding, nodes.accessCount, nodes.lastAccessed);
+    } else {
+      q = db.select(selectFields)
+        .from(nodes)
+        .where(conditions.length > 0 ? and(...conditions) : undefined);
+    }
+    const rows = await q
       .orderBy(sort === "newest" ? sql`${nodes.createdAt} DESC` : sql`${nodes.createdAt} ASC`)
       .limit(limit);
 
     const hydrated = rows.map(r => ({ ...r, score: 0 }));
-    const results = await hydrateResults(hydrated, tagFilter, includeLinks, db);
+    const results = await hydrateResults(hydrated, null, includeLinks, db);
+    console.log(JSON.stringify({ event: "perf", op: "search_nodes", path: "chrono", rows: rows.length, ms: Date.now() - t0 }));
     return { results };
   }
 
@@ -282,27 +248,27 @@ export async function searchNodes(
   if (sort !== "relevance" && query) {
     const vector = await embed(query, env);
     const similarity = sql<number>`1 - (${cosineDistance(nodes.embedding, vector)})`;
-
     const cosineCondition = sql`1 - (${cosineDistance(nodes.embedding, vector)}) > 0.3`;
-    const allConditions = [...conditions, cosineCondition];
 
-    const rows = await db
-      .select({
-        id: nodes.id,
-        type: nodes.type,
-        metadata: nodes.metadata,
-        createdAt: nodes.createdAt,
-        cosineScore: similarity,
-        accessCount: nodes.accessCount,
-        lastAccessed: nodes.lastAccessed,
-      })
-      .from(nodes)
-      .where(and(...allConditions))
+    let q;
+    if (hasTagFilter) {
+      q = db.select({ ...selectFields, cosineScore: similarity })
+        .from(nodes)
+        .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
+        .where(and(inArray(nodeTags.tagName, tagFilter!), cosineCondition, ...conditions))
+        .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.createdAt, nodes.embedding, nodes.accessCount, nodes.lastAccessed);
+    } else {
+      q = db.select({ ...selectFields, cosineScore: similarity })
+        .from(nodes)
+        .where(and(...conditions, cosineCondition));
+    }
+    const rows = await q
       .orderBy(sort === "newest" ? sql`${nodes.createdAt} DESC` : sql`${nodes.createdAt} ASC`)
       .limit(limit);
 
     const hydrated = rows.map(r => ({ ...r, score: r.cosineScore }));
-    const results = await hydrateResults(hydrated, tagFilter, includeLinks, db);
+    const results = await hydrateResults(hydrated, null, includeLinks, db);
+    console.log(JSON.stringify({ event: "perf", op: "search_nodes", path: "semantic+time", rows: rows.length, ms: Date.now() - t0 }));
     return { results };
   }
 
@@ -310,20 +276,21 @@ export async function searchNodes(
   const vector = await embed(query!, env);
   const similarity = sql<number>`1 - (${cosineDistance(nodes.embedding, vector)})`;
 
-  const rows = await db
-    .select({
-      id: nodes.id,
-      type: nodes.type,
-      metadata: nodes.metadata,
-      createdAt: nodes.createdAt,
-      cosineScore: similarity,
-      accessCount: nodes.accessCount,
-      lastAccessed: nodes.lastAccessed,
-    })
-    .from(nodes)
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+  let q;
+  if (hasTagFilter) {
+    q = db.select({ ...selectFields, cosineScore: similarity })
+      .from(nodes)
+      .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
+      .where(and(inArray(nodeTags.tagName, tagFilter!), ...conditions))
+      .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.createdAt, nodes.embedding, nodes.accessCount, nodes.lastAccessed);
+  } else {
+    q = db.select({ ...selectFields, cosineScore: similarity })
+      .from(nodes)
+      .where(conditions.length > 0 ? and(...conditions) : undefined);
+  }
+  const rows = await q
     .orderBy(cosineDistance(nodes.embedding, vector))
-    .limit(limit * 2); // fetch extra to allow reranking
+    .limit(limit * 2);
 
   // Compute blended score in JS
   const maxCount = Math.max(...rows.map(r => r.accessCount), 0);
@@ -344,7 +311,8 @@ export async function searchNodes(
   scored.sort((a, b) => b.score - a.score);
   const topRows = scored.slice(0, limit);
 
-  const results = await hydrateResults(topRows, tagFilter, includeLinks, db);
+  const results = await hydrateResults(topRows, null, includeLinks, db);
+  console.log(JSON.stringify({ event: "perf", op: "search_nodes", path: "relevance", rows: rows.length, ms: Date.now() - t0 }));
   return { results };
 }
 
@@ -632,9 +600,13 @@ export async function exploreConnections(
   node_id: string;
   connections: { id: string; type: string; label: string | null; summary: string; score: number }[];
 }> {
-  const [target] = await db.select({ id: nodes.id }).from(nodes).where(eq(nodes.id, nodeId));
+  const [target] = await db
+    .select({ id: nodes.id, embedding: nodes.embedding })
+    .from(nodes)
+    .where(eq(nodes.id, nodeId));
   if (!target) throw new Error("Node not found");
 
+  // Manual links from link_manager
   const linkedA = await db
     .select({ id: nodeLinks.nodeBId, label: nodeLinks.label, score: nodeLinks.score })
     .from(nodeLinks)
@@ -643,38 +615,66 @@ export async function exploreConnections(
     .select({ id: nodeLinks.nodeAId, label: nodeLinks.label, score: nodeLinks.score })
     .from(nodeLinks)
     .where(eq(nodeLinks.nodeBId, nodeId));
+  const manualLinks = [...linkedA, ...linkedB];
 
-  let allLinks = [...linkedA, ...linkedB];
-
-  if (minScore !== null) allLinks = allLinks.filter(l => l.score >= minScore);
-  if (maxScore !== null) allLinks = allLinks.filter(l => l.score <= maxScore);
-
-  if (sort === "strongest") {
-    allLinks.sort((a, b) => b.score - a.score);
-  } else {
-    allLinks.sort((a, b) => a.score - b.score);
+  // Live vector search for semantic connections (skip if no embedding)
+  let vectorResults: { id: string; score: number }[] = [];
+  if (target.embedding) {
+    const similarity = sql<number>`1 - (${cosineDistance(nodes.embedding, target.embedding)})`;
+    vectorResults = await db
+      .select({ id: nodes.id, score: similarity })
+      .from(nodes)
+      .where(sql`${nodes.id} != ${nodeId}`)
+      .orderBy(cosineDistance(nodes.embedding, target.embedding))
+      .limit(limit + manualLinks.length);
   }
 
-  allLinks = allLinks.slice(0, limit);
+  // Merge: manual links take precedence, then vector results fill up to limit
+  const seen = new Set<string>();
+  const merged: { id: string; label: string | null; score: number }[] = [];
 
-  if (allLinks.length === 0) {
+  for (const ml of manualLinks) {
+    if (seen.has(ml.id)) continue;
+    seen.add(ml.id);
+    merged.push(ml);
+  }
+  for (const vr of vectorResults) {
+    if (seen.has(vr.id)) continue;
+    seen.add(vr.id);
+    merged.push({ id: vr.id, label: null, score: vr.score });
+  }
+
+  // Apply score filters
+  let filtered = merged;
+  if (minScore !== null) filtered = filtered.filter(l => l.score >= minScore);
+  if (maxScore !== null) filtered = filtered.filter(l => l.score <= maxScore);
+
+  if (sort === "strongest") {
+    filtered.sort((a, b) => b.score - a.score);
+  } else {
+    filtered.sort((a, b) => a.score - b.score);
+  }
+  filtered = filtered.slice(0, limit);
+
+  if (filtered.length === 0) {
     return { node_id: nodeId, connections: [] };
   }
 
-  const linkedNodes = await db
+  // Hydrate with node details
+  const connectedNodes = await db
     .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
     .from(nodes)
-    .where(inArray(nodes.id, allLinks.map(l => l.id)));
+    .where(inArray(nodes.id, filtered.map(l => l.id)));
 
-  const linkedTypes = [...new Set(linkedNodes.map(n => n.type))];
+  const connectedTypes = [...new Set(connectedNodes.map(n => n.type))];
   const typeRows = await db
     .select({ name: nodeTypes.name, schema: nodeTypes.schema })
     .from(nodeTypes)
-    .where(inArray(nodeTypes.name, linkedTypes));
+    .where(inArray(nodeTypes.name, connectedTypes));
   const typeSchemas = Object.fromEntries(typeRows.map(t => [t.name, t.schema as Record<string, unknown>]));
 
-  const connections = allLinks.map(link => {
-    const ln = linkedNodes.find(n => n.id === link.id);
+  const connections = filtered.map(link => {
+    const ln = connectedNodes.find(n => n.id === link.id);
     if (!ln) return null;
     const schema = typeSchemas[ln.type] ?? {};
     const primary = getPrimaryField(schema);
@@ -707,24 +707,28 @@ export async function consolidateNode(
   linked_nodes_read: number;
 }> {
   const [target] = await db
-    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata, embedding: nodes.embedding })
     .from(nodes)
     .where(eq(nodes.id, nodeId));
   if (!target) throw new Error("Node not found");
 
   const targetMeta = target.metadata as Record<string, unknown>;
 
-  const linkedA = await db
-    .select({ id: nodeLinks.nodeBId })
-    .from(nodeLinks)
-    .where(eq(nodeLinks.nodeAId, nodeId));
-  const linkedB = await db
-    .select({ id: nodeLinks.nodeAId })
-    .from(nodeLinks)
-    .where(eq(nodeLinks.nodeBId, nodeId));
-  const linkedIds = [...new Set([...linkedA, ...linkedB].map(l => l.id))];
+  // Find related nodes via live vector search
+  if (!target.embedding) {
+    return {
+      id: nodeId, type: target.type, metadata_before: targetMeta, metadata_after: targetMeta,
+      fields_added: [], fields_updated: [], linked_nodes_read: 0,
+    };
+  }
+  const related = await db
+    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+    .from(nodes)
+    .where(sql`${nodes.id} != ${nodeId} AND 1 - (${cosineDistance(nodes.embedding, target.embedding)}) > 0.5`)
+    .orderBy(cosineDistance(nodes.embedding, target.embedding))
+    .limit(10);
 
-  if (linkedIds.length === 0) {
+  if (related.length === 0) {
     return {
       id: nodeId,
       type: target.type,
@@ -736,10 +740,7 @@ export async function consolidateNode(
     };
   }
 
-  const linkedNodes = await db
-    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
-    .from(nodes)
-    .where(inArray(nodes.id, linkedIds));
+  const linkedNodes = related;
 
   const linkedTypes = [...new Set(linkedNodes.map(n => n.type))];
   const typeRows = await db
@@ -824,18 +825,9 @@ ${primaryField ? `- Do not modify the primary field "${primaryField}"` : ""}
   if (fieldsAdded.length > 0 || fieldsUpdated.length > 0) {
     const embedText = buildEmbedText(target.type, newMeta, targetSchema);
     const vector = await embed(embedText, env);
-    await db.update(nodes).set({ metadata: newMeta, embedding: vector }).where(eq(nodes.id, nodeId));
-  }
-
-  // Decay all links that were read during consolidation
-  const decayFactor = (await getSetting<number>("decay_factor", db, env)) ?? 0.7;
-  if (linkedIds.length > 0) {
-    await db.update(nodeLinks)
-      .set({ score: sql`${nodeLinks.score} * ${decayFactor}` })
-      .where(or(
-        and(eq(nodeLinks.nodeAId, nodeId), inArray(nodeLinks.nodeBId, linkedIds)),
-        and(eq(nodeLinks.nodeBId, nodeId), inArray(nodeLinks.nodeAId, linkedIds)),
-      ));
+    await db.update(nodes).set({ metadata: newMeta, embedding: vector, consolidatedAt: new Date() }).where(eq(nodes.id, nodeId));
+  } else {
+    await db.update(nodes).set({ consolidatedAt: new Date() }).where(eq(nodes.id, nodeId));
   }
 
   return {

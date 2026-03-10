@@ -1,6 +1,6 @@
 # MCP Brain
 
-Personal second-brain on Cloudflare Workers. Everything is a node in a graph — thoughts, actions, people, books, bookmarks, and any future type. Nodes auto-link semantically, dedup intelligently, and are searchable via MCP.
+Personal second-brain on Cloudflare Workers. Everything is a node in a graph — thoughts, actions, people, books, bookmarks, and any future type. Nodes dedup intelligently and are searchable via MCP. Connections are computed live via vector search, not stored.
 
 ## Stack
 
@@ -13,7 +13,7 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 
 - `src/index.ts` — entry point: OAuth provider, MCP handler
 - `src/mcp.ts` — MCP server with 17 tools
-- `src/nodes.ts` — node CRUD, auto-linking, search, stats, weekly review
+- `src/nodes.ts` — node CRUD, search, stats, consolidation
 - `src/types.ts` — node type CRUD
 - `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
 - `src/validation.ts` — metadata schema validation
@@ -37,7 +37,8 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 - 3-tier dedup: exact match → cosine >0.85 auto-merge → 0.5-0.85 LLM confirm → create new
 - No classifier — the AI assistant decides what nodes/types to create
 - NodeType schemas validate metadata on create/update (extra fields always allowed)
-- Auto-linking: new nodes are semantically compared to existing nodes (0.5-0.92 range)
+- No auto-linking — connections computed live via vector search (explore_connections, consolidate_node)
+- `mb_node_links` table kept for manual links only (via link_manager)
 - `drizzle-kit push` doesn't work with Supabase pooler — use raw SQL via postgres.js
 - All table names prefixed with `mb_` for Supabase readability
 
