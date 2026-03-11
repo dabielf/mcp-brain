@@ -153,10 +153,10 @@ Receives the IDs of nodes freshly processed by `stepInsights`. Identifies anchor
 **Anchor identification algorithm:**
 
 1. Collect all tags from the processed nodes.
-2. Find candidate anchors: nodes of type `person`, `project`, or `resource`, plus `thought` nodes tagged `insight`, that share at least one tag with the processed set. These are "entity nodes" — the kind of nodes that accumulate knowledge over time. Insights are included because they represent evolving patterns and opinions that grow richer as new evidence arrives. Regular `thought`, `action`, `goal` nodes are ephemeral by nature and don't anchor consolidation (they contribute material, they don't absorb it).
+2. Find candidate anchors: nodes of type `person`, `project`, or `resource`, plus `thought` nodes tagged `insight`, that share at least one tag with the processed set. Exclude any insight IDs created by `stepInsights` in the current pipeline run (passed as exclusion list from the orchestrator) to avoid self-consolidation from source material. These are "entity nodes" — the kind of nodes that accumulate knowledge over time. Insights are included because they represent evolving patterns and opinions that grow richer as new evidence arrives. Regular `thought`, `action`, `goal` nodes are ephemeral by nature and don't anchor consolidation (they contribute material, they don't absorb it).
 3. For each candidate anchor, count how many of the processed nodes share a tag with it AND were created after the anchor's `consolidated_at` (or all if `consolidated_at` is null). This is the "new material count."
 4. Filter: only consolidate anchors where new material count >= threshold (default: 3).
-5. Cap: process at most 5 anchors per pipeline run to limit LLM calls.
+5. Cap: process at most 5 anchors per pipeline run to limit LLM calls. Priority: highest new material count first, then oldest `consolidated_at` first (to catch neglected anchors).
 
 **Enrichment:**
 
@@ -168,11 +168,11 @@ For each qualifying anchor:
    - **person**: update the 4 facets (identité, préférences, projets, relations)
    - **project**: update description with current state, recent decisions
    - **resource**: add synthesized notes from related thoughts
-   - **insight thoughts**: refine, strengthen, or nuance the pattern as new evidence accumulates
+   - **insight thoughts**: refine, strengthen, or nuance the pattern as new evidence accumulates. Note: insights have a single prose `content` field — the LLM prompt needs a synthesis style ("refine this observation"), not the key-value extraction style used for entity nodes.
    - **custom types**: enrich freely based on available schema
 5. Merge LLM output into anchor metadata (same logic as `consolidateNode` — never touch primary field).
 6. Re-embed the anchor.
-7. Update `consolidated_at` timestamp.
+7. Update `consolidated_at` timestamp. **Invariant: stepConsolidate MUST NOT clear `pipelineProcessedAt` on any node it enriches.** This is the loop-prevention mechanism — an enriched node must not re-enter `stepInsights` as input.
 
 Note: `consolidated_at` is used by both manual `consolidateNode` and the pipeline. This is fine — both operations serve the same purpose (enriching a node from its context). A manually consolidated node with a recent `consolidated_at` won't be re-consolidated by the pipeline until enough new material accumulates after that timestamp.
 
