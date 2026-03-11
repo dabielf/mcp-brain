@@ -2,7 +2,7 @@
 
 > A personal second brain that lives in the cloud. Talk to it. It remembers.
 
-MCP Brain is a personal knowledge graph that any AI assistant can use as long-term memory. It runs on Cloudflare Workers, stores everything in Postgres with semantic vector search, and exposes 18 tools via the Model Context Protocol (MCP). You don't organize anything. You don't maintain anything. You just talk — and it remembers, connects, and resurfaces what matters.
+MCP Brain is a personal knowledge graph that any AI assistant can use as long-term memory. It runs on Cloudflare Workers, stores everything in Postgres with semantic vector search, and exposes 19 tools via the Model Context Protocol (MCP). You don't organize anything. You don't maintain anything. You just talk — and it remembers, connects, and resurfaces what matters.
 
 ---
 
@@ -297,6 +297,21 @@ Ephemeral session handoff between agent windows.
 - `clear` removes a context when the work is done
 
 **Why this matters:** Working memory doesn't survive between sessions. Quick-context bridges that gap — when you switch agent windows or start a new conversation, the new agent picks up exactly where the last one left off. No more "what were we doing?"
+
+#### `init_context`
+Single-call initialization for every conversation. Replaces the multi-step init sequence with one server-side call.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `playbook` | string \| null | no | `"daily-focus"` | Playbook to load on cold start (null to skip) |
+
+**Returns one of three modes:**
+
+1. **`quick_context`** — One active quick-context found. Returns the full context object. Resume directly.
+2. **`pick_context`** — Multiple quick-contexts found. Returns a summary list. Ask the user which to resume, then load with `manage_quick_context(action: "load")`.
+3. **`cold_start`** — No quick-contexts. Returns parallel-fetched profiles (4), recent nodes (10), pending actions (5), insights (3), and the loaded playbook. Use this data naturally to inform the conversation.
+
+**Why this matters:** Cold start init used to require 5+ sequential MCP calls, each with a Workers→Supabase round-trip. `init_context` does everything server-side with `Promise.all()`, reducing init from ~1 minute to a single call.
 
 ---
 

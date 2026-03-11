@@ -18,7 +18,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 ## Structure
 
 - `src/index.ts` — entry point: OAuth provider, MCP handler
-- `src/mcp.ts` — MCP server with 18 tools (trigger_consolidation, search with min_importance, set_setting with ai_provider, manage_quick_context)
+- `src/mcp.ts` — MCP server with 19 tools (trigger_consolidation, search with min_importance, set_setting with ai_provider, manage_quick_context, init_context)
 - `src/nodes.ts` — node CRUD, search, stats, consolidation
 - `src/types.ts` — node type CRUD
 - `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
@@ -55,6 +55,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - `drizzle-kit push` doesn't work with Supabase pooler — use raw SQL via postgres.js
 - All table names prefixed with `mb_` for Supabase readability
 - Quick-context: ephemeral session handoff via `BRAIN_KV` (prefix `CTX:`, 24h TTL). Not persisted to DB — agent writes on sync, loads on init.
+- `init_context` tool bundles the entire init sequence into one server-side call with `Promise.all()` for parallel DB queries. Returns 3 modes: quick_context, pick_context, cold_start.
 
 ## Schema (6 tables)
 
@@ -65,13 +66,13 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - `mb_node_tags` — node_id + tag_name (composite PK)
 - `mb_playbooks` — name (PK), description, content, embedding
 
-## MCP Tools (18)
+## MCP Tools (19)
 
 Type management: create_type, list_types, update_type, delete_type
 Node CRUD: create_node, search_nodes, update_node, delete_node, batch_update
 Graph: link_manager, explore_connections
 Discovery: list_tags, update_tag, forgotten_nodes, trigger_consolidation
-Utilities: get_stats, set_setting (timezone, ai_provider), manage_quick_context
+Utilities: get_stats, set_setting (timezone, ai_provider), manage_quick_context, init_context
 Playbooks: list_playbooks, load_playbook, manage_playbook
 
 ## Bindings (Env)

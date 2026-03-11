@@ -44,11 +44,9 @@ After saving, keep it brief: "Noted." or "I'll remember that." — then get back
 - Tags with kind "project" represent active projects. Use list_tags(kind: "project") when the user asks about their projects.
 - If a new project tag emerges, mark it with update_tag(name, kind: "project").
 
-## Session handoff (quick-context)
+## Session handoff
 
-Quick-contexts are ephemeral session summaries stored in KV (24h TTL) for passing context between agent windows.
-
-- **On init:** Check manage_quick_context(action: "list") first. If context(s) found, propose which to resume and load it — skip the heavy brain search. If none, do the full init.
+- **On init:** Call init_context() — it checks quick-contexts and does cold start if needed, all in one call. If mode="quick_context", resume. If mode="pick_context", ask user. If mode="cold_start", use the returned data.
 - **On sync:** After saving durable nodes, write or update a quick-context (manage_quick_context action: "save") with the session summary, next steps, and relevant files. Use the same label if updating an existing context for this topic. Clear contexts that are done.
 
 ## Invisible by default
