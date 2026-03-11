@@ -1,12 +1,14 @@
-import { eq, sql, isNull, inArray, and, ne } from "drizzle-orm";
+import { eq, sql, isNull, inArray, and } from "drizzle-orm";
 import type { Env } from "./env.js";
 import type { Database } from "./database.js";
 import { nodes, nodeTypes, nodeTags, tags as tagsTable } from "./schema.js";
 import { callLLM, embed, cleanJsonResponse } from "./ai.js";
 import { getSetting, setSetting } from "./settings.js";
 import { buildEmbedText } from "./validation.js";
+import { CORE_TYPES } from "./core-types.js";
 
-const PROFILE_FACETS = ["identité", "préférences", "projets", "relations"] as const;
+const CONSOLIDATION_THRESHOLD = 3;
+const MAX_ANCHORS_PER_RUN = 5;
 
 // ── Step 1: Importance Scoring ──────────────────────────────────────────────
 
@@ -116,7 +118,7 @@ Include ALL nodes. One score per node.`,
 export async function stepInsights(
   db: Database,
   env: Env
-): Promise<{ insights_created: number; processed_ids: string[] }> {
+): Promise<{ insights_created: number; processed_ids: string[]; insight_ids: string[] }> {
   // Find nodes not yet processed by pipeline
   const unprocessed = await db
     .select({
@@ -129,7 +131,21 @@ export async function stepInsights(
     .orderBy(sql`${nodes.createdAt} DESC`)
     .limit(100);
 
-  if (unprocessed.length < 3) return { insights_created: 0, processed_ids: [] };
+  if (unprocessed.length < 3) return { insights_created: 0, processed_ids: [], insight_ids: [] };
+
+  // Batch-fetch tags for all unprocessed nodes
+  const allUnprocessedIds = unprocessed.map((n) => n.id);
+  const sourceTagRows = await db
+    .select({ nodeId: nodeTags.nodeId, tagName: nodeTags.tagName })
+    .from(nodeTags)
+    .where(inArray(nodeTags.nodeId, allUnprocessedIds));
+
+  const tagsByNodeId = new Map<string, string[]>();
+  for (const row of sourceTagRows) {
+    const arr = tagsByNodeId.get(row.nodeId) ?? [];
+    arr.push(row.tagName);
+    tagsByNodeId.set(row.nodeId, arr);
+  }
 
   // Fetch type schemas for embed text building
   const typeNames = [...new Set(unprocessed.map((n) => n.type))];
@@ -177,6 +193,7 @@ Rules:
   );
 
   let insightsCreated = 0;
+  const insightIds: string[] = [];
 
   try {
     const cleaned = cleanJsonResponse(raw);
@@ -227,6 +244,21 @@ Rules:
             .onConflictDoNothing();
         }
 
+        // Propagate source node tags to insight (tags already exist in mb_tags since source nodes have them)
+        const sourceTags = new Set<string>();
+        for (const srcId of sourceIds) {
+          const srcTags = tagsByNodeId.get(srcId) ?? [];
+          for (const t of srcTags) sourceTags.add(t);
+        }
+        for (const tagName of sourceTags) {
+          if (tagName === "insight" || tagName === "consolidation") continue;
+          await db
+            .insert(nodeTags)
+            .values({ nodeId, tagName })
+            .onConflictDoNothing();
+        }
+
+        insightIds.push(nodeId);
         insightsCreated++;
       }
     }
@@ -248,175 +280,285 @@ Rules:
     .set({ pipelineProcessedAt: sql`NOW()` })
     .where(inArray(nodes.id, unprocessedIds));
 
-  return { insights_created: insightsCreated, processed_ids: unprocessedIds };
+  return { insights_created: insightsCreated, processed_ids: unprocessedIds, insight_ids: insightIds };
 }
 
-// ── Step 2b: Profile Synthesis ──────────────────────────────────────────────
+// ── Step 2b: Anchor Consolidation ───────────────────────────────────────────
 
-export async function stepProfiles(
+export async function stepConsolidate(
   db: Database,
   env: Env,
-  processedIds: string[]
-): Promise<{ profiles_updated: string[] }> {
-  if (processedIds.length === 0) return { profiles_updated: [] };
+  processedIds: string[],
+  excludeInsightIds: string[]
+): Promise<{ anchors_consolidated: string[] }> {
+  if (processedIds.length === 0) return { anchors_consolidated: [] };
 
-  // Fetch the nodes that were just processed by stepInsights, excluding profile nodes
-  const recentlyProcessed = await db
+  // 1. Collect all tags from processed nodes
+  const processedTagRows = await db
+    .select({ nodeId: nodeTags.nodeId, tagName: nodeTags.tagName })
+    .from(nodeTags)
+    .where(inArray(nodeTags.nodeId, processedIds));
+
+  const processedTags = new Set<string>();
+  for (const row of processedTagRows) {
+    processedTags.add(row.tagName);
+  }
+
+  if (processedTags.size === 0) return { anchors_consolidated: [] };
+
+  // 2. Find candidate anchors: person, project, resource + insight thoughts
+  const anchorTypes = ["person", "project", "resource"];
+  const tagArray = [...processedTags];
+
+  // Entity anchors
+  const entityAnchors = await db
     .select({
       id: nodes.id,
       type: nodes.type,
       metadata: nodes.metadata,
+      consolidatedAt: nodes.consolidatedAt,
     })
     .from(nodes)
-    .where(and(inArray(nodes.id, processedIds), ne(nodes.type, "profile")));
+    .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
+    .where(and(inArray(nodes.type, anchorTypes), inArray(nodeTags.tagName, tagArray)))
+    .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.consolidatedAt);
 
-  if (recentlyProcessed.length === 0) return { profiles_updated: [] };
-
-  // Load existing profile nodes
-  const existingProfiles = await db
+  // Insight anchors (thought nodes tagged "insight")
+  const insightAnchors = await db
     .select({
       id: nodes.id,
+      type: nodes.type,
       metadata: nodes.metadata,
+      consolidatedAt: nodes.consolidatedAt,
     })
     .from(nodes)
-    .where(eq(nodes.type, "profile"));
+    .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
+    .where(
+      and(
+        eq(nodes.type, "thought"),
+        sql`${nodes.id} IN (SELECT node_id FROM mb_node_tags WHERE tag_name = 'insight')`,
+        inArray(nodeTags.tagName, tagArray)
+      )
+    )
+    .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.consolidatedAt);
 
-  // Build facet → { id, content } map
-  const profileMap = new Map<string, { id: string; content: string }>();
-  for (const p of existingProfiles) {
-    const meta = p.metadata as Record<string, unknown>;
-    const facet = meta.facet as string | undefined;
-    if (facet) {
-      profileMap.set(facet, {
-        id: p.id,
-        content: (meta.content as string) ?? "",
-      });
+  const allAnchors = [...entityAnchors, ...insightAnchors];
+
+  // Exclude insights created in this pipeline run
+  const excludeSet = new Set(excludeInsightIds);
+  const filteredAnchors = allAnchors.filter((a) => !excludeSet.has(a.id));
+
+  if (filteredAnchors.length === 0) return { anchors_consolidated: [] };
+
+  // 3. Fetch tags for each anchor
+  const anchorIds = filteredAnchors.map((a) => a.id);
+  const anchorTagRows = await db
+    .select({ nodeId: nodeTags.nodeId, tagName: nodeTags.tagName })
+    .from(nodeTags)
+    .where(inArray(nodeTags.nodeId, anchorIds));
+
+  const tagsByAnchor = new Map<string, Set<string>>();
+  for (const row of anchorTagRows) {
+    const set = tagsByAnchor.get(row.nodeId) ?? new Set();
+    set.add(row.tagName);
+    tagsByAnchor.set(row.nodeId, set);
+  }
+
+  // 4. Count new material for each anchor
+  type ScoredAnchor = (typeof filteredAnchors)[number] & {
+    newMaterialCount: number;
+    sharedTags: string[];
+  };
+
+  const scoredAnchors: ScoredAnchor[] = [];
+
+  for (const anchor of filteredAnchors) {
+    const anchorTags = tagsByAnchor.get(anchor.id) ?? new Set();
+    const shared = tagArray.filter((t) => anchorTags.has(t));
+    if (shared.length === 0) continue;
+
+    // Count processed nodes sharing a tag, filtered by consolidated_at if set
+    const dateConditions = anchor.consolidatedAt
+      ? [sql`${nodes.createdAt} > ${anchor.consolidatedAt.toISOString()}::timestamptz`]
+      : [];
+
+    const newMaterialRows = await db
+      .select({ id: nodes.id })
+      .from(nodes)
+      .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
+      .where(
+        and(
+          inArray(nodes.id, processedIds),
+          inArray(nodeTags.tagName, shared),
+          ...dateConditions
+        )
+      )
+      .groupBy(nodes.id);
+
+    if (newMaterialRows.length >= CONSOLIDATION_THRESHOLD) {
+      scoredAnchors.push({ ...anchor, newMaterialCount: newMaterialRows.length, sharedTags: shared });
     }
   }
 
-  // Fetch type schemas and build node list
-  const typeNames = [...new Set(recentlyProcessed.map((n) => n.type))];
+  // 5. Sort: highest material count first, then oldest consolidated_at
+  scoredAnchors.sort((a, b) => {
+    if (b.newMaterialCount !== a.newMaterialCount) return b.newMaterialCount - a.newMaterialCount;
+    const aTime = a.consolidatedAt?.getTime() ?? 0;
+    const bTime = b.consolidatedAt?.getTime() ?? 0;
+    return aTime - bTime;
+  });
+
+  const toConsolidate = scoredAnchors.slice(0, MAX_ANCHORS_PER_RUN);
+  const consolidatedIds: string[] = [];
+
+  // 6. Enrich each anchor
+  for (const anchor of toConsolidate) {
+    try {
+      await enrichAnchor(anchor, anchor.sharedTags, processedIds, db, env);
+      consolidatedIds.push(anchor.id);
+    } catch (err) {
+      console.log(JSON.stringify({
+        event: "consolidation",
+        step: "consolidate",
+        error: "enrich_failed",
+        anchor_id: anchor.id,
+        message: err instanceof Error ? err.message : "unknown",
+      }));
+    }
+  }
+
+  return { anchors_consolidated: consolidatedIds };
+}
+
+async function enrichAnchor(
+  anchor: { id: string; type: string; metadata: unknown },
+  sharedTags: string[],
+  processedIds: string[],
+  db: Database,
+  env: Env
+): Promise<void> {
+  const anchorMeta = anchor.metadata as Record<string, unknown>;
+
+  // Fetch related processed nodes sharing tags with this anchor
+  const relatedRows = await db
+    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+    .from(nodes)
+    .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
+    .where(and(inArray(nodes.id, processedIds), inArray(nodeTags.tagName, sharedTags)))
+    .groupBy(nodes.id, nodes.type, nodes.metadata)
+    .limit(20);
+
+  if (relatedRows.length === 0) return;
+
+  // Get type schema from CORE_TYPES or DB
+  const coreSchema = CORE_TYPES[anchor.type]?.schema;
+  let typeSchema: Record<string, unknown>;
+  if (coreSchema) {
+    typeSchema = coreSchema;
+  } else {
+    const [typeRow] = await db
+      .select({ schema: nodeTypes.schema })
+      .from(nodeTypes)
+      .where(eq(nodeTypes.name, anchor.type));
+    typeSchema = (typeRow?.schema as Record<string, unknown>) ?? {};
+  }
+
+  const isInsight = anchor.type === "thought";
+
+  // Fetch schemas for related node types
+  const relatedTypes = [...new Set(relatedRows.map((n) => n.type))];
   const typeRows = await db
     .select({ name: nodeTypes.name, schema: nodeTypes.schema })
     .from(nodeTypes)
-    .where(inArray(nodeTypes.name, typeNames));
-  const typeSchemas = Object.fromEntries(
-    typeRows.map((t) => [t.name, t.schema as Record<string, unknown>])
-  );
+    .where(inArray(nodeTypes.name, relatedTypes));
+  const typeSchemas = Object.fromEntries(typeRows.map((t) => [t.name, t.schema as Record<string, unknown>]));
 
-  const nodeList = recentlyProcessed
-    .map((n, idx) => {
+  const relatedText = relatedRows
+    .map((n, i) => {
       const schema = typeSchemas[n.type] ?? {};
-      const text = buildEmbedText(
-        n.type,
-        n.metadata as Record<string, unknown>,
-        schema
-      );
-      return `${idx + 1}. ${text}`;
+      return `[${i + 1}] ${buildEmbedText(n.type, n.metadata as Record<string, unknown>, schema)}`;
     })
     .join("\n");
 
-  // Build current profile contents for prompt
-  const profileContents = PROFILE_FACETS.map((facet) => {
-    const existing = profileMap.get(facet);
-    return `- ${facet}: ${existing ? existing.content : "[vide]"}`;
-  }).join("\n");
+  // Build LLM prompt based on anchor type
+  const schemaDesc = Object.entries(typeSchema)
+    .map(([k, v]) => {
+      const def = v as { type: string; primary?: boolean };
+      return `${k} (${def.type}${def.primary ? ", primary — DO NOT modify" : ""})`;
+    })
+    .join(", ");
+
+  const systemPrompt = isInsight
+    ? `You refine an insight in a personal knowledge graph based on new evidence.
+Given the current insight and new related nodes, produce an updated version that is stronger, more nuanced, or better supported.
+
+Current insight: ${JSON.stringify(anchorMeta)}
+
+Rules:
+- Preserve the core observation, refine with new evidence
+- Write coherent prose, same language as the source
+- Return JSON only: {"content": "refined insight text"}
+- If nothing meaningful to add, return {"content": null}`
+    : `You enrich a node in a personal knowledge graph based on related nodes.
+Given the target node and new material, update its metadata fields with synthesized information.
+
+Target (${anchor.type}): ${JSON.stringify(anchorMeta)}
+Schema fields: ${schemaDesc}
+
+Rules:
+- Only update fields from the schema (except the primary field — never modify it)
+- Synthesize information from multiple sources, don't just copy
+- Write coherent prose for text fields, same language as the source
+- Return JSON only: {"updates": {"field": "new value", ...}}
+- If nothing meaningful to add, return {"updates": {}}`;
 
   const raw = await callLLM(
     [
-      {
-        role: "system",
-        content: `You maintain profile syntheses for a personal knowledge graph.
-Given new nodes and existing profiles, update only the profiles that have genuinely new information.
-
-Profiles to maintain:
-${profileContents}
-
-Rules:
-- Only update profiles where new nodes add real information
-- Preserve existing content, integrate new facts naturally
-- Write coherent prose, not bullet lists
-- Write in the same language as the nodes (French if mixed)
-- Return JSON only: {"profiles": {"identité": "updated content...", "projets": "updated content..."}, "unchanged": ["préférences", "relations"]}
-- The "unchanged" array lists profiles with nothing new to add`,
-      },
-      { role: "user", content: nodeList },
+      { role: "system", content: systemPrompt },
+      { role: "user", content: relatedText },
     ],
     4096,
     env,
     db
   );
 
-  const updatedFacets: string[] = [];
+  const cleaned = cleanJsonResponse(raw);
+  let newMeta = { ...anchorMeta };
 
   try {
-    const cleaned = cleanJsonResponse(raw);
-    const parsed = JSON.parse(cleaned) as {
-      profiles: Record<string, string>;
-      unchanged: string[];
-    };
+    const parsed = JSON.parse(cleaned);
 
-    // Ensure 'profile' type exists (for first run)
-    const [profileType] = await db
-      .select({ name: nodeTypes.name })
-      .from(nodeTypes)
-      .where(eq(nodeTypes.name, "profile"));
-
-    if (!profileType) {
-      const typeVector = await embed(
-        "profile: user identity preferences projects relationships synthesis",
-        env
-      );
-      await db.insert(nodeTypes).values({
-        name: "profile",
-        description: "Synthesized user profile facets maintained by the consolidation pipeline",
-        schema: {
-          facet: { type: "string", required: true, primary: true },
-          content: { type: "string", required: true },
-        },
-        createdAt: new Date(),
-        embedding: typeVector,
-      });
-    }
-
-    for (const [facet, content] of Object.entries(parsed.profiles)) {
-      if (!PROFILE_FACETS.includes(facet as (typeof PROFILE_FACETS)[number])) continue;
-
-      const existing = profileMap.get(facet);
-      const metadata = { facet, content };
-      const embedText = `profile: ${facet} — ${content}`;
-      const vector = await embed(embedText, env);
-
-      if (existing) {
-        // Update existing profile — direct SQL, bypass dedup
-        await db
-          .update(nodes)
-          .set({ metadata, embedding: vector })
-          .where(eq(nodes.id, existing.id));
+    if (isInsight) {
+      if (parsed.content && parsed.content !== null) {
+        newMeta.content = parsed.content;
       } else {
-        // Create new profile node — direct insert, bypass dedup
-        await db.insert(nodes).values({
-          id: crypto.randomUUID(),
-          type: "profile",
-          metadata,
-          createdAt: new Date(),
-          embedding: vector,
-        });
+        await db.update(nodes).set({ consolidatedAt: new Date() }).where(eq(nodes.id, anchor.id));
+        return;
+      }
+    } else {
+      const updates = parsed.updates ?? {};
+      const primaryField = Object.entries(typeSchema).find(([, v]) => (v as { primary?: boolean }).primary)?.[0];
+      if (primaryField) delete updates[primaryField];
+
+      if (Object.keys(updates).length === 0) {
+        await db.update(nodes).set({ consolidatedAt: new Date() }).where(eq(nodes.id, anchor.id));
+        return;
       }
 
-      updatedFacets.push(facet);
+      newMeta = { ...anchorMeta, ...updates };
     }
   } catch {
-    console.log(
-      JSON.stringify({
-        event: "consolidation",
-        step: "profiles",
-        error: "parse_failed",
-      })
-    );
+    console.log(JSON.stringify({ event: "consolidation", step: "consolidate", error: "parse_failed", anchor_id: anchor.id }));
+    return;
   }
 
-  return { profiles_updated: updatedFacets };
+  // Re-embed and update — NEVER touch pipelineProcessedAt
+  const embedText = buildEmbedText(anchor.type, newMeta, typeSchema);
+  const vector = await embed(embedText, env);
+  await db
+    .update(nodes)
+    .set({ metadata: newMeta, embedding: vector, consolidatedAt: new Date() })
+    .where(eq(nodes.id, anchor.id));
 }
 
 // ── Orchestrator ────────────────────────────────────────────────────────────
@@ -428,61 +570,43 @@ export async function runConsolidationPipeline(
   skipped: boolean;
   step1?: { scored: number };
   step2a?: { insights_created: number };
-  step2b?: { profiles_updated: string[] };
+  step2b?: { anchors_consolidated: string[] };
   ms: number;
 }> {
   const t0 = Date.now();
 
-  // Check concurrency lock
   const lock = await getSetting<string>("consolidation_lock", db, env);
   if (lock) {
     const lockTime = new Date(lock).getTime();
     if (!isNaN(lockTime) && Date.now() - lockTime < 5 * 60 * 1000) {
-      console.log(
-        JSON.stringify({
-          event: "consolidation",
-          status: "skipped",
-          reason: "lock_active",
-          lock_age_ms: Date.now() - lockTime,
-        })
-      );
+      console.log(JSON.stringify({
+        event: "consolidation", status: "skipped", reason: "lock_active",
+        lock_age_ms: Date.now() - lockTime,
+      }));
       return { skipped: true, ms: Date.now() - t0 };
     }
   }
 
-  // Acquire lock
   await setSetting("consolidation_lock", new Date().toISOString(), db, env);
 
   try {
-    // Step 1: Score importance
     const step1 = await stepScore(db, env);
-    console.log(
-      JSON.stringify({ event: "consolidation", step: "score", result: step1 })
-    );
+    console.log(JSON.stringify({ event: "consolidation", step: "score", result: step1 }));
 
-    // Step 2a: Detect insights
     const step2a = await stepInsights(db, env);
-    console.log(
-      JSON.stringify({
-        event: "consolidation",
-        step: "insights",
-        result: step2a,
-      })
-    );
+    console.log(JSON.stringify({ event: "consolidation", step: "insights", result: { insights_created: step2a.insights_created, processed: step2a.processed_ids.length } }));
 
-    // Step 2b: Update profiles (fed by IDs from step 2a)
-    const step2b = await stepProfiles(db, env, step2a.processed_ids);
-    console.log(
-      JSON.stringify({
-        event: "consolidation",
-        step: "profiles",
-        result: step2b,
-      })
-    );
+    const step2b = await stepConsolidate(db, env, step2a.processed_ids, step2a.insight_ids);
+    console.log(JSON.stringify({ event: "consolidation", step: "consolidate", result: step2b }));
 
-    return { skipped: false, step1, step2a, step2b, ms: Date.now() - t0 };
+    return {
+      skipped: false,
+      step1,
+      step2a: { insights_created: step2a.insights_created },
+      step2b,
+      ms: Date.now() - t0,
+    };
   } finally {
-    // Release lock
     await setSetting("consolidation_lock", "", db, env);
   }
 }
