@@ -76,7 +76,7 @@ export function createMcpBrainServer(env: Env) {
   server.registerTool(
     "create_node",
     {
-      description: "Save something to the user's brain. Use whenever the user says 'remember this', 'save this', 'note that', 'add a task', or shares any idea, fact, person, bookmark, or task they want stored. Each type has a primary metadata field (e.g. 'content' for thoughts/actions, 'name' for people, 'title' for books/bookmarks). Auto-deduplicates, resolves tags, and auto-links to related nodes. Always share what was created (new vs deduped) so the user knows.",
+      description: "Save something to the user's brain. Available core types: action, goal, thought, person, resource, project. Use list_types to see all types including custom ones. Auto-deduplicates, resolves tags, and auto-links to related nodes. Always share what was created (new vs deduped) so the user knows.",
       inputSchema: {
         type: z.string().min(1).describe("Node type (must exist — use list_types to check, create_type to add)"),
         metadata: z.record(z.string(), z.unknown()).describe("Node data — must include the type's primary field (e.g. content, name, title)"),
@@ -92,7 +92,7 @@ export function createMcpBrainServer(env: Env) {
   server.registerTool(
     "search_nodes",
     {
-      description: "Search the user's personal knowledge graph. Use whenever the user asks about their own ideas, projects, people they know, tasks, saved links, books, or anything they may have previously recorded. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect to other nodes. Also supports chronological browsing — use sort='newest' to find recent items, optionally with a query to filter. Trigger phrases: 'what did I save recently', 'latest thoughts about', 'what was I working on yesterday', 'show me recent', 'newest'.",
+      description: "Search the user's personal knowledge graph. Core types: action, goal, thought, person, resource, project. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect. Also supports chronological browsing — use sort='newest' to find recent items. Trigger phrases: 'what did I save recently', 'what was I working on', 'show me recent'.",
       inputSchema: {
         query: z.string().optional().describe("Search query (works in French and English). Optional when sort is 'newest' or 'oldest'"),
         type: z.string().optional().describe("Filter by node type"),
@@ -224,7 +224,7 @@ export function createMcpBrainServer(env: Env) {
   server.registerTool(
     "trigger_consolidation",
     {
-      description: "Manually trigger the consolidation pipeline — scores node importance, detects cross-cutting insights, and updates profile syntheses. Use when the user asks to 'consolidate', 'update my profile', 'run consolidation', or at end of a productive session. Normally runs hourly via cron.",
+      description: "Manually trigger the consolidation pipeline — scores node importance, detects cross-cutting insights, and enriches anchor nodes (person, project, resource, insights) with new material. Normally runs hourly via cron.",
     },
     async () => {
       const { runConsolidationPipeline } = await import("./consolidation.js");

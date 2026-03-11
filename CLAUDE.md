@@ -49,8 +49,8 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - No classifier — the AI assistant decides what nodes/types to create
 - NodeType schemas validate metadata on create/update (extra fields always allowed)
 - No auto-linking — connections computed live via vector search (explore_connections)
-- Consolidation pipeline (hourly cron): scores importance (0.0-1.0), detects cross-cutting insights, synthesizes profile nodes (identité, préférences, projets, relations)
-- Profile nodes bypass dedup (direct SQL upsert matching type + facet)
+- Consolidation pipeline (hourly cron): stepScore → stepInsights → stepConsolidate
+- Core types (action, goal, thought, person, resource, project) are code-managed via `src/core-types.ts` and protected from modification/deletion
 - `mb_node_links` table kept for manual links only (via link_manager)
 - `drizzle-kit push` doesn't work with Supabase pooler — use raw SQL via postgres.js
 - All table names prefixed with `mb_` for Supabase readability
