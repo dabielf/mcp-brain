@@ -74,7 +74,7 @@ Playbooks: list_playbooks, load_playbook, manage_playbook
 
 ## Bindings (Env)
 
-`AI`, `OAUTH_KV`, `SUPABASE_DB_URL` (secret), `BRAIN_API_KEY` (secret), `GEMINI_API_KEY` (secret, optional)
+`AI`, `BRAIN_KV`, `SUPABASE_DB_URL` (secret), `BRAIN_API_KEY` (secret), `GEMINI_API_KEY` (secret, optional)
 
 ## Commands
 

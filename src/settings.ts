@@ -7,7 +7,7 @@ const KV_PREFIX = "SETTINGS:";
 
 export async function getSetting<T>(key: string, db: Database, env: Env): Promise<T | null> {
   // Try KV cache first
-  const cached = await env.OAUTH_KV.get(KV_PREFIX + key);
+  const cached = await env.BRAIN_KV.get(KV_PREFIX + key);
   if (cached !== null) {
     return JSON.parse(cached) as T;
   }
@@ -17,7 +17,7 @@ export async function getSetting<T>(key: string, db: Database, env: Env): Promis
   if (!row) return null;
 
   // Cache in KV (no TTL — invalidate on write)
-  await env.OAUTH_KV.put(KV_PREFIX + key, JSON.stringify(row.value));
+  await env.BRAIN_KV.put(KV_PREFIX + key, JSON.stringify(row.value));
   return row.value as T;
 }
 
@@ -27,5 +27,5 @@ export async function setSetting(key: string, value: unknown, db: Database, env:
     set: { value },
   });
   // Invalidate KV cache
-  await env.OAUTH_KV.delete(KV_PREFIX + key);
+  await env.BRAIN_KV.delete(KV_PREFIX + key);
 }

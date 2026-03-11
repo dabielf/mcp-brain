@@ -9,7 +9,7 @@
   },
   "kv_namespaces": [
     {
-      "binding": "OAUTH_KV",
+      "binding": "BRAIN_KV",
       "id": "aefa156dd6854749a9c395d125c011d4"
     }
   ],
