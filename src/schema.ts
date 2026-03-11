@@ -26,6 +26,8 @@ export const nodes = pgTable(
     accessCount: integer("access_count").notNull().default(0),
     lastAccessed: timestamp("last_accessed", { withTimezone: true }),
     consolidatedAt: timestamp("consolidated_at", { withTimezone: true }),
+    importance: real("importance"),
+    pipelineProcessedAt: timestamp("pipeline_processed_at", { withTimezone: true }),
   },
   (table) => [
     index("mb_nodes_type_idx").on(table.type),
