@@ -1,6 +1,12 @@
 # MCP Brain
 
-Personal second-brain on Cloudflare Workers. Everything is a node in a graph — thoughts, actions, people, books, bookmarks, and any future type. Nodes dedup intelligently and are searchable via MCP. Connections are computed live via vector search, not stored.
+A persistent memory layer that transforms your AI from a disposable freelancer — a new stranger every conversation — into a true daily partner. It knows who you are, what you're working on, and how things have evolved. No more todo apps, no more project management tools — just talk to your brain.
+
+It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local LLMs — the brain stays the same regardless of which AI you're talking to. Your data is yours, portable, and provider-independent.
+
+**Target users:** Built with neurodivergent users in mind (executive function support, context persistence), but useful to anyone who wants a real "Jarvis" — solo devs, entrepreneurs juggling multiple projects, anyone tired of repeating themselves to their AI. Tech-aware enough for a ChatGPT Plus or Claude Pro subscription, but not necessarily comfortable with terminal tools. The experience should feel like a natural conversation, not like operating a database.
+
+**SaaS trajectory:** Currently single-user, but architecture decisions are made with multi-tenant SaaS in mind. The pitch: turn your AI tools into a personal assistant that truly knows you — and keep your data portable if you switch providers or go local.
 
 ## Stack
 
@@ -26,8 +32,10 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 
 ## Design Philosophy
 
-- **Agent-first design:** Every tool, parameter, and description is optimized for AI agent discoverability and natural use. The user interfaces with mcp-brain through conversation — the agent must intuitively know which tool to call and how. Fewer, more capable tools beat many specialized ones. Param names should be self-explanatory. Descriptions should include trigger phrases.
-- **Always ask: "how would an agent use this?"** before adding tools, params, or features.
+- **The brain is invisible.** The end user should never see node IDs, tool names, or JSON. They just talk. The AI remembers, saves, connects, and surfaces — all behind the scenes. If the user has to learn how the system works, we've failed.
+- **Agent-first design.** The AI agent is the only interface. Every tool name, parameter, and description is optimized for agent discoverability. The agent must intuitively know which tool to call and how, without documentation. Fewer, more capable tools beat many specialized ones. Descriptions include trigger phrases. Param names are self-explanatory.
+- **Proactive, not reactive.** The brain saves things worth remembering without being asked. It surfaces relevant context when it matters. It corrects itself when corrected. The user shouldn't have to manage their own memory.
+- **Always ask: "how would an agent use this?"** before adding tools, params, or features. And: "would the user need to know this exists?" — if yes, rethink the design.
 
 ## Key Patterns
 
