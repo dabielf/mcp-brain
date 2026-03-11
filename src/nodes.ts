@@ -1,7 +1,7 @@
 import { eq, sql, and, or, count, inArray } from "drizzle-orm";
 import { cosineDistance } from "drizzle-orm";
 import type { Env } from "./env.js";
-import { embed, extractAiText, cleanJsonResponse } from "./ai.js";
+import { embed, cleanJsonResponse, callLLM } from "./ai.js";
 import { resolveNode, resolveTag } from "./dedup.js";
 import { getSetting } from "./settings.js";
 import { validateMetadata, getPrimaryField, buildEmbedText } from "./validation.js";
@@ -759,9 +759,8 @@ export async function consolidateNode(
     })
     .join("\n");
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const response = await env.AI.run("@cf/qwen/qwq-32b" as any, {
-    messages: [
+  const raw = await callLLM(
+    [
       {
         role: "system",
         content: `You extract factual attributes about a node in a personal knowledge graph.
@@ -782,10 +781,10 @@ ${primaryField ? `- Do not modify the primary field "${primaryField}"` : ""}
         content: `TARGET (${target.type}): ${JSON.stringify(targetMeta)}\n\nLINKED NODES:\n${linkedSummaries}`,
       },
     ],
-    max_tokens: 4096,
-  });
-
-  const raw = extractAiText(response);
+    4096,
+    env,
+    db
+  );
   const cleaned = cleanJsonResponse(raw);
   let extracted: Record<string, unknown> = {};
   try {
