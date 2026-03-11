@@ -49,6 +49,23 @@ export async function createNode(
       .onConflictDoNothing();
   }
 
+  // Auto-tag: project nodes get their name as a tag with kind="project"
+  if (type === "project" && result.created) {
+    const projectName = metadata.name as string | undefined;
+    if (projectName) {
+      const resolved = await resolveTag(projectName, db, env);
+      // Ensure the tag has kind="project"
+      await db.update(tags).set({ kind: "project" }).where(eq(tags.name, resolved.name));
+      // Tag the node
+      await db.insert(nodeTags)
+        .values({ nodeId: result.id, tagName: resolved.name })
+        .onConflictDoNothing();
+      if (!resolvedTags.includes(resolved.name)) {
+        resolvedTags.push(resolved.name);
+      }
+    }
+  }
+
   console.log(JSON.stringify({ event: "perf", op: "create_node", created: result.created, tags: resolvedTags.length, ms: Date.now() - t0 }));
   return {
     id: result.id,
