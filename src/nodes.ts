@@ -469,6 +469,7 @@ export async function getStats(
 ): Promise<{
   total_nodes: number;
   nodes_by_type: Record<string, number>;
+  status_breakdown: Record<string, Record<string, number>>;
   total_links: number;
   total_tags: number;
 }> {
@@ -484,12 +485,63 @@ export async function getStats(
     totalNodes += row.count;
   }
 
+  // Status breakdowns for types that have them
+  const statusBreakdown: Record<string, Record<string, number>> = {};
+
+  // Actions: resolved vs unresolved
+  if (nodesByType["action"]) {
+    const rows = await db
+      .select({
+        resolved: sql<string>`COALESCE(${nodes.metadata}->>'resolved', 'false')`,
+        count: count(),
+      })
+      .from(nodes)
+      .where(eq(nodes.type, "action"))
+      .groupBy(sql`COALESCE(${nodes.metadata}->>'resolved', 'false')`);
+    const breakdown: Record<string, number> = {};
+    for (const r of rows) {
+      breakdown[r.resolved === "true" ? "resolved" : "unresolved"] =
+        (breakdown[r.resolved === "true" ? "resolved" : "unresolved"] ?? 0) + r.count;
+    }
+    statusBreakdown["action"] = breakdown;
+  }
+
+  // Goals: by status
+  if (nodesByType["goal"]) {
+    const rows = await db
+      .select({
+        status: sql<string>`COALESCE(${nodes.metadata}->>'status', 'active')`,
+        count: count(),
+      })
+      .from(nodes)
+      .where(eq(nodes.type, "goal"))
+      .groupBy(sql`COALESCE(${nodes.metadata}->>'status', 'active')`);
+    const breakdown: Record<string, number> = {};
+    for (const r of rows) breakdown[r.status] = r.count;
+    statusBreakdown["goal"] = breakdown;
+  }
+
+  // Thoughts: insights vs regular
+  if (nodesByType["thought"]) {
+    const [insightRow] = await db
+      .select({ count: count() })
+      .from(nodes)
+      .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
+      .where(and(eq(nodes.type, "thought"), eq(nodeTags.tagName, "insight")));
+    const insightCount = insightRow?.count ?? 0;
+    statusBreakdown["thought"] = {
+      insight: insightCount,
+      regular: (nodesByType["thought"] ?? 0) - insightCount,
+    };
+  }
+
   const [linkCount] = await db.select({ count: count() }).from(nodeLinks);
   const [tagCount] = await db.select({ count: count() }).from(tags);
 
   return {
     total_nodes: totalNodes,
     nodes_by_type: nodesByType,
+    status_breakdown: statusBreakdown,
     total_links: linkCount?.count ?? 0,
     total_tags: tagCount?.count ?? 0,
   };
