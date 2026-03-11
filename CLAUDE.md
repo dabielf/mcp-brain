@@ -77,3 +77,7 @@ Playbooks: list_playbooks, load_playbook, manage_playbook
 ## Auth
 
 All endpoints require OAuth or `Authorization: Bearer <BRAIN_API_KEY>`.
+
+## Git
+
+- **Main branch:** `master` (not `main` — `main` is an empty placeholder)
