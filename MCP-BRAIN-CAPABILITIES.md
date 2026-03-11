@@ -2,7 +2,7 @@
 
 > A personal second brain that lives in the cloud. Talk to it. It remembers.
 
-MCP Brain is a personal knowledge graph that any AI assistant can use as long-term memory. It runs on Cloudflare Workers, stores everything in Postgres with semantic vector search, and exposes 19 tools via the Model Context Protocol (MCP). You don't organize anything. You don't maintain anything. You just talk — and it remembers, connects, and resurfaces what matters.
+MCP Brain is a personal knowledge graph that any AI assistant can use as long-term memory. It runs on Cloudflare Workers, stores everything in Postgres with semantic vector search, and exposes 22 tools via the Model Context Protocol (MCP). You don't organize anything. You don't maintain anything. You just talk — and it remembers, connects, and resurfaces what matters.
 
 ---
 

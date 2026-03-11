@@ -18,7 +18,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 ## Structure
 
 - `src/index.ts` — entry point: OAuth provider, MCP handler
-- `src/mcp.ts` — MCP server with 19 tools (trigger_consolidation, search with min_importance, set_setting with ai_provider, manage_quick_context, init_context)
+- `src/mcp.ts` — MCP server with 22 tools (trigger_consolidation, search with min_importance, set_setting with ai_provider, manage_quick_context, init_context)
 - `src/nodes.ts` — node CRUD, search, stats, consolidation
 - `src/types.ts` — node type CRUD
 - `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
@@ -66,13 +66,14 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - `mb_node_tags` — node_id + tag_name (composite PK)
 - `mb_playbooks` — name (PK), description, content, embedding
 
-## MCP Tools (19)
+## MCP Tools (22)
 
 Type management: create_type, list_types, update_type, delete_type
 Node CRUD: create_node, search_nodes, update_node, delete_node, batch_update
 Graph: link_manager, explore_connections
 Discovery: list_tags, update_tag, forgotten_nodes, trigger_consolidation
-Utilities: get_stats, set_setting (timezone, ai_provider), manage_quick_context, init_context
+Utilities: get_stats, set_setting (timezone, ai_provider)
+Session: manage_quick_context, init_context
 Playbooks: list_playbooks, load_playbook, manage_playbook
 
 ## Bindings (Env)
