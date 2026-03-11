@@ -1,4 +1,4 @@
-import { eq, sql, isNull, inArray } from "drizzle-orm";
+import { eq, sql, isNull, inArray, and, ne } from "drizzle-orm";
 import type { Env } from "./env.js";
 import type { Database } from "./database.js";
 import { nodes, nodeTypes, nodeTags, tags as tagsTable } from "./schema.js";
@@ -267,7 +267,7 @@ export async function stepProfiles(
       metadata: nodes.metadata,
     })
     .from(nodes)
-    .where(sql`${nodes.id} = ANY(${processedIds}) AND ${nodes.type} != 'profile'`);
+    .where(and(inArray(nodes.id, processedIds), ne(nodes.type, "profile")));
 
   if (recentlyProcessed.length === 0) return { profiles_updated: [] };
 
