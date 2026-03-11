@@ -24,7 +24,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
 - `src/validation.ts` — metadata schema validation
 - `src/ai.ts` — AI provider abstraction: callLLM, callLLMForDedup, embed, Gemini REST client
-- `src/consolidation.ts` — hourly pipeline: importance scoring, cross-cutting insights, profile synthesis
+- `src/consolidation.ts` — hourly pipeline: importance scoring, cross-cutting insights, anchor consolidation
 - `src/auth.ts` — authentication helpers
 - `src/schema.ts` — Drizzle schema (6 tables with pgvector, prefixed mb_)
 - `src/database.ts` — Supabase connection
@@ -60,7 +60,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 ## Schema (6 tables)
 
 - `mb_node_types` — name (PK), description, schema (jsonb), embedding
-- `mb_nodes` — id (uuid PK), type (FK), name, metadata (jsonb), embedding, importance (real), pipeline_processed_at (timestamptz)
+- `mb_nodes` — id (uuid PK), type (FK), metadata (jsonb), embedding, importance (real), consolidated_at, pipeline_processed_at (timestamptz)
 - `mb_node_links` — node_a_id + node_b_id (composite PK), label, metadata (jsonb)
 - `mb_tags` — name (PK), embedding
 - `mb_node_tags` — node_id + tag_name (composite PK)

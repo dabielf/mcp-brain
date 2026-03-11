@@ -12,7 +12,7 @@ export function createMcpBrainServer(env: Env) {
   const server = new McpServer({
     name: "mcp-brain",
     version: "1.0.0",
-    description: "The user's personal knowledge graph — a second brain that stores thoughts, tasks, people, books, bookmarks, and any other nodes with semantic search, auto-linking, and deduplication. Use these tools whenever the user asks about their own knowledge, memories, or tasks.",
+    description: "The user's personal knowledge graph — a second brain that stores thoughts, tasks, people, resources, projects, and any other nodes with semantic search, auto-linking, and deduplication. Use these tools whenever the user asks about their own knowledge, memories, or tasks.",
   });
   const db = createDb(env.SUPABASE_DB_URL);
 
@@ -209,9 +209,9 @@ export function createMcpBrainServer(env: Env) {
   server.registerTool(
     "forgotten_nodes",
     {
-      description: "Surface neglected or forgotten nodes — things saved but never revisited, or not accessed in a long time. Use when the user asks 'what am I forgetting?', 'what did I save a while ago?', 'surprise me', or wants to rediscover old ideas, bookmarks, or tasks.",
+      description: "Surface neglected or forgotten nodes — things saved but never revisited, or not accessed in a long time. Use when the user asks 'what am I forgetting?', 'what did I save a while ago?', 'surprise me', or wants to rediscover old ideas, resources, or tasks.",
       inputSchema: {
-        type: z.string().optional().describe("Filter by node type (e.g. 'bookmark', 'thought')"),
+        type: z.string().optional().describe("Filter by node type (e.g. 'thought', 'resource', 'action')"),
         limit: z.coerce.number().min(1).max(50).default(10).describe("Max results"),
       },
     },
