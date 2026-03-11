@@ -4,6 +4,7 @@ import { embed } from "./ai.js";
 import { resolveNodeType } from "./dedup.js";
 import { nodeTypes, nodes } from "./schema.js";
 import type { Database } from "./database.js";
+import { isCoreType } from "./core-types.js";
 
 export async function createType(
   name: string,
@@ -58,6 +59,9 @@ export async function updateType(
   db: Database,
   env: Env
 ): Promise<{ ok: true; name: string; description: string; schema: Record<string, unknown> }> {
+  if (isCoreType(name)) {
+    throw new Error(`Cannot modify core type "${name}". Core type schemas are managed in code.`);
+  }
   const [existing] = await db
     .select({ name: nodeTypes.name, description: nodeTypes.description, schema: nodeTypes.schema })
     .from(nodeTypes)
@@ -81,6 +85,9 @@ export async function deleteType(
   name: string,
   db: Database
 ): Promise<{ ok: true; name: string }> {
+  if (isCoreType(name)) {
+    throw new Error(`Cannot delete core type "${name}". Core types are protected.`);
+  }
   const [existing] = await db
     .select({ name: nodeTypes.name })
     .from(nodeTypes)
