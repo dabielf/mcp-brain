@@ -51,8 +51,8 @@ export async function stepScore(
     const nodeList = batch
       .map((n, idx) => {
         const meta = n.metadata as Record<string, unknown>;
-        const nodeTags = tagsByNode.get(n.id) ?? [];
-        const tagStr = nodeTags.length > 0 ? ` [tags: ${nodeTags.join(", ")}]` : "";
+        const nodeTagNames = tagsByNode.get(n.id) ?? [];
+        const tagStr = nodeTagNames.length > 0 ? ` [tags: ${nodeTagNames.join(", ")}]` : "";
         return `${idx + 1}. (${n.type})${tagStr} ${JSON.stringify(meta)}`;
       })
       .join("\n");
@@ -116,7 +116,7 @@ Include ALL nodes. One score per node.`,
 export async function stepInsights(
   db: Database,
   env: Env
-): Promise<{ insights_created: number }> {
+): Promise<{ insights_created: number; processed_ids: string[] }> {
   // Find nodes not yet processed by pipeline
   const unprocessed = await db
     .select({
@@ -129,7 +129,7 @@ export async function stepInsights(
     .orderBy(sql`${nodes.createdAt} DESC`)
     .limit(100);
 
-  if (unprocessed.length < 3) return { insights_created: 0 };
+  if (unprocessed.length < 3) return { insights_created: 0, processed_ids: [] };
 
   // Fetch type schemas for embed text building
   const typeNames = [...new Set(unprocessed.map((n) => n.type))];
@@ -199,6 +199,8 @@ Rules:
           .map((idx) => unprocessed[idx - 1]?.id)
           .filter((id): id is string => !!id);
 
+        if (sourceIds.length < 2) continue;
+
         const nodeId = crypto.randomUUID();
         const metadata: Record<string, unknown> = {
           content: insight.content,
@@ -245,16 +247,19 @@ Rules:
     .set({ pipelineProcessedAt: sql`NOW()` })
     .where(inArray(nodes.id, unprocessedIds));
 
-  return { insights_created: insightsCreated };
+  return { insights_created: insightsCreated, processed_ids: unprocessedIds };
 }
 
 // ── Step 2b: Profile Synthesis ──────────────────────────────────────────────
 
 export async function stepProfiles(
   db: Database,
-  env: Env
+  env: Env,
+  processedIds: string[]
 ): Promise<{ profiles_updated: string[] }> {
-  // Query nodes processed within the last 10 minutes (just processed by stepInsights)
+  if (processedIds.length === 0) return { profiles_updated: [] };
+
+  // Fetch the nodes that were just processed by stepInsights, excluding profile nodes
   const recentlyProcessed = await db
     .select({
       id: nodes.id,
@@ -262,9 +267,7 @@ export async function stepProfiles(
       metadata: nodes.metadata,
     })
     .from(nodes)
-    .where(
-      sql`${nodes.pipelineProcessedAt} >= NOW() - INTERVAL '10 minutes'`
-    );
+    .where(sql`${nodes.id} = ANY(${processedIds}) AND ${nodes.type} != 'profile'`);
 
   if (recentlyProcessed.length === 0) return { profiles_updated: [] };
 
@@ -466,8 +469,8 @@ export async function runConsolidationPipeline(
       })
     );
 
-    // Step 2b: Update profiles
-    const step2b = await stepProfiles(db, env);
+    // Step 2b: Update profiles (fed by IDs from step 2a)
+    const step2b = await stepProfiles(db, env, step2a.processed_ids);
     console.log(
       JSON.stringify({
         event: "consolidation",
