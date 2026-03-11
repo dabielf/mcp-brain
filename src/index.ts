@@ -5,6 +5,7 @@ import { authenticate, jsonError, verifyApiKey, renderAuthorizePage } from "./au
 import { createMcpBrainServer } from "./mcp.js";
 import { createDb } from "./database.js";
 import { runConsolidationPipeline } from "./consolidation.js";
+import { ensureCoreTypes } from "./core-types.js";
 
 export type { Env };
 
@@ -12,6 +13,8 @@ const oauthProvider = new OAuthProvider({
   apiRoute: "/mcp/oauth",
   apiHandler: {
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+      const db = createDb(env.SUPABASE_DB_URL);
+      await ensureCoreTypes(db, env);
       const server = createMcpBrainServer(env);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const handler = createMcpHandler(server as any, { route: "/mcp/oauth" });
@@ -26,6 +29,8 @@ const oauthProvider = new OAuthProvider({
       if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/message")) {
         const authErr = authenticate(request, env);
         if (authErr) return authErr;
+        const db = createDb(env.SUPABASE_DB_URL);
+        await ensureCoreTypes(db, env);
         const server = createMcpBrainServer(env);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const handler = createMcpHandler(server as any);
@@ -78,6 +83,7 @@ export default {
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     const db = createDb(env.SUPABASE_DB_URL);
+    await ensureCoreTypes(db, env);
     ctx.waitUntil(runConsolidationPipeline(db, env));
   },
 };
