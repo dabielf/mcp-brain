@@ -2,12 +2,13 @@ import type { Env } from "./env.js";
 import type { Database } from "./database.js";
 import { searchNodes } from "./nodes.js";
 import { loadPlaybook } from "./playbooks.js";
+import { nodes } from "./schema.js";
+import { eq, sql } from "drizzle-orm";
 
 const CTX_PREFIX = "CTX:";
 const TTL_SECONDS = 86400; // 24h
 
 // Hardcoded init limits — tweak here, not in prompts
-const PROFILE_LIMIT = 4;
 const RECENT_LIMIT = 10;
 const ACTION_LIMIT = 5;
 const INSIGHT_LIMIT = 3;
@@ -57,59 +58,51 @@ export async function clearContext(label: string, env: Env): Promise<{ ok: true;
   return { ok: true, label };
 }
 
-type InitResult =
-  | { mode: "quick_context"; context: QuickContext }
-  | { mode: "pick_context"; quick_contexts: Pick<QuickContext, "label" | "project" | "status" | "saved_at">[] }
-  | { mode: "cold_start"; profiles: unknown[]; recent: unknown[]; actions: unknown[]; insights: unknown[]; playbook: { name: string; content: string } | null };
+interface InitResult {
+  quick_contexts: QuickContext[];
+  user_profile: unknown | null;
+  recent: unknown[];
+  actions: unknown[];
+  insights: unknown[];
+  playbook: { name: string; content: string } | null;
+}
 
 export async function initContext(
   playbookName: string | null,
   db: Database,
   env: Env
 ): Promise<InitResult> {
-  // Step 1: check quick-contexts (KV only, fast)
+  // All queries run in parallel — KV + DB together
   const listed = await env.BRAIN_KV.list({ prefix: CTX_PREFIX });
-  const keys = listed.keys;
 
-  if (keys.length === 1) {
-    const raw = await env.BRAIN_KV.get(keys[0]!.name);
-    if (raw) {
-      return { mode: "quick_context", context: JSON.parse(raw) as QuickContext };
-    }
-  }
+  const quickContextPromises = listed.keys.map(async (key) => {
+    const raw = await env.BRAIN_KV.get(key.name);
+    return raw ? (JSON.parse(raw) as QuickContext) : null;
+  });
 
-  if (keys.length > 1) {
-    const quick_contexts: Pick<QuickContext, "label" | "project" | "status" | "saved_at">[] = [];
-    for (const key of keys) {
-      const raw = await env.BRAIN_KV.get(key.name);
-      if (raw) {
-        const ctx = JSON.parse(raw) as QuickContext;
-        quick_contexts.push({ label: ctx.label, project: ctx.project, status: ctx.status, saved_at: ctx.saved_at });
-      }
-    }
-    return { mode: "pick_context", quick_contexts };
-  }
-
-  // Step 2: cold start — parallel DB queries
-  const queries = [
-    searchNodes(null, "profile", null, PROFILE_LIMIT, false, "newest", null, null, db, env),
-    searchNodes(null, null, null, RECENT_LIMIT, false, "newest", null, null, db, env),
-    searchNodes(null, "action", null, ACTION_LIMIT, false, "newest", null, null, db, env),
-    searchNodes(null, null, ["insight"], INSIGHT_LIMIT, false, "newest", null, null, db, env),
-  ];
+  const userProfileQuery = db
+    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata, createdAt: nodes.createdAt })
+    .from(nodes)
+    .where(sql`${nodes.type} = 'person' AND (${nodes.metadata}->>'is_user')::boolean = true`)
+    .limit(1)
+    .then(rows => rows[0] ?? null);
 
   const playbookPromise = playbookName
     ? loadPlaybook(playbookName, db).catch(() => null)
     : Promise.resolve(null);
 
-  const [profiles, recent, actions, insights, playbook] = await Promise.all([
-    ...queries,
+  const [quickContextResults, userProfile, recent, actions, insights, playbook] = await Promise.all([
+    Promise.all(quickContextPromises),
+    userProfileQuery,
+    searchNodes(null, null, null, RECENT_LIMIT, false, "newest", null, null, db, env),
+    searchNodes(null, "action", null, ACTION_LIMIT, false, "newest", null, null, db, env),
+    searchNodes(null, null, ["insight"], INSIGHT_LIMIT, false, "newest", null, null, db, env),
     playbookPromise,
   ]);
 
   return {
-    mode: "cold_start",
-    profiles: (profiles as { results: unknown[] }).results,
+    quick_contexts: quickContextResults.filter((c): c is QuickContext => c !== null),
+    user_profile: userProfile,
     recent: (recent as { results: unknown[] }).results,
     actions: (actions as { results: unknown[] }).results,
     insights: (insights as { results: unknown[] }).results,

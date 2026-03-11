@@ -46,7 +46,7 @@ After saving, keep it brief: "Noted." or "I'll remember that." — then get back
 
 ## Session handoff
 
-- **On init:** Call init_context() — it checks quick-contexts and does cold start if needed, all in one call. If mode="quick_context", resume. If mode="pick_context", ask user. If mode="cold_start", use the returned data.
+- **On init:** Call init_context() — returns everything in one call: quick_contexts (session handoffs to resume from), user_profile, recent nodes, actions, insights, and playbook. If quick_contexts has entries, resume from the most relevant one.
 - **On sync:** After saving durable nodes, write or update a quick-context (manage_quick_context action: "save") with the session summary, next steps, and relevant files. Use the same label if updating an existing context for this topic. Clear contexts that are done.
 
 ## Invisible by default
