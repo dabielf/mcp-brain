@@ -144,7 +144,7 @@ When a `project` node is deleted: the associated tag is NOT deleted (other nodes
 
 `stepScore` → `stepInsights` → `stepConsolidate`
 
-`stepScore` and `stepInsights` are unchanged. `stepProfiles` is replaced by `stepConsolidate`.
+`stepScore` is unchanged. `stepInsights` has one addition: insights now inherit the tags of their source nodes (in addition to `insight` + `consolidation`), so they can contribute as material for anchor consolidation. `stepProfiles` is replaced by `stepConsolidate`.
 
 ### stepConsolidate
 
@@ -154,7 +154,7 @@ Receives the IDs of nodes freshly processed by `stepInsights`. Identifies anchor
 
 1. Collect all tags from the processed nodes.
 2. Find candidate anchors: nodes of type `person`, `project`, or `resource` that share at least one tag with the processed set. These are "entity nodes" — the kind of nodes that accumulate knowledge over time. `thought`, `action`, `goal` are ephemeral by nature and don't anchor consolidation (they contribute material, they don't absorb it).
-3. For each candidate anchor, count how many of the processed nodes share a tag with it. This is the "new material count."
+3. For each candidate anchor, count how many of the processed nodes share a tag with it AND were created after the anchor's `consolidated_at` (or all if `consolidated_at` is null). This is the "new material count."
 4. Filter: only consolidate anchors where new material count >= threshold (default: 3).
 5. Cap: process at most 5 anchors per pipeline run to limit LLM calls.
 
@@ -209,4 +209,5 @@ The existing `consolidateNode` tool (trigger_consolidation) continues to work fo
 - `mb_node_links`, `mb_tags`, `mb_node_tags` — unchanged
 - `searchNodes`, `updateNode`, `deleteNode` — unchanged
 - Custom types created by the user — continue to work identically
-- `stepScore`, `stepInsights` — unchanged
+- `stepScore` — unchanged
+- `stepInsights` — one change: propagate source-node tags to created insight nodes
