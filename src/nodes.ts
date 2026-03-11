@@ -1,4 +1,5 @@
 import { eq, sql, and, or, count, inArray } from "drizzle-orm";
+import { CORE_TYPES } from "./core-types.js";
 import { cosineDistance } from "drizzle-orm";
 import type { Env } from "./env.js";
 import { embed, cleanJsonResponse, callLLM } from "./ai.js";
@@ -505,40 +506,51 @@ export async function getStats(
   // Status breakdowns for types that have them
   const statusBreakdown: Record<string, Record<string, number>> = {};
 
-  // Actions: resolved vs unresolved
-  if (nodesByType["action"]) {
-    const rows = await db
-      .select({
-        resolved: sql<string>`COALESCE(${nodes.metadata}->>'resolved', 'false')`,
-        count: count(),
-      })
-      .from(nodes)
-      .where(eq(nodes.type, "action"))
-      .groupBy(sql`COALESCE(${nodes.metadata}->>'resolved', 'false')`);
-    const breakdown: Record<string, number> = {};
-    for (const r of rows) {
-      breakdown[r.resolved === "true" ? "resolved" : "unresolved"] =
-        (breakdown[r.resolved === "true" ? "resolved" : "unresolved"] ?? 0) + r.count;
+  // Semi-dynamic: for each core type with nodes, find boolean/enum fields
+  for (const [typeName, def] of Object.entries(CORE_TYPES)) {
+    if (!nodesByType[typeName]) continue;
+
+    for (const [field, fieldDef] of Object.entries(def.schema)) {
+      if (fieldDef.primary) continue;
+
+      if (fieldDef.type === "boolean") {
+        const rows = await db
+          .select({
+            val: sql<string>`COALESCE(${nodes.metadata}->>'${sql.raw(field)}', '${sql.raw(String(fieldDef.default ?? "false"))}')`,
+            count: count(),
+          })
+          .from(nodes)
+          .where(eq(nodes.type, typeName))
+          .groupBy(sql`COALESCE(${nodes.metadata}->>'${sql.raw(field)}', '${sql.raw(String(fieldDef.default ?? "false"))}')`);
+
+        const breakdown: Record<string, number> = {};
+        for (const r of rows) {
+          const label = r.val === "true" ? field : `not_${field}`;
+          breakdown[label] = (breakdown[label] ?? 0) + r.count;
+        }
+        if (!statusBreakdown[typeName]) statusBreakdown[typeName] = {};
+        Object.assign(statusBreakdown[typeName], breakdown);
+      }
+
+      if (fieldDef.type === "enum" && fieldDef.values) {
+        const rows = await db
+          .select({
+            val: sql<string>`COALESCE(${nodes.metadata}->>'${sql.raw(field)}', '${sql.raw(String(fieldDef.default ?? "unknown"))}')`,
+            count: count(),
+          })
+          .from(nodes)
+          .where(eq(nodes.type, typeName))
+          .groupBy(sql`COALESCE(${nodes.metadata}->>'${sql.raw(field)}', '${sql.raw(String(fieldDef.default ?? "unknown"))}')`);
+
+        const breakdown: Record<string, number> = {};
+        for (const r of rows) breakdown[r.val] = r.count;
+        if (!statusBreakdown[typeName]) statusBreakdown[typeName] = {};
+        Object.assign(statusBreakdown[typeName], breakdown);
+      }
     }
-    statusBreakdown["action"] = breakdown;
   }
 
-  // Goals: by status
-  if (nodesByType["goal"]) {
-    const rows = await db
-      .select({
-        status: sql<string>`COALESCE(${nodes.metadata}->>'status', 'active')`,
-        count: count(),
-      })
-      .from(nodes)
-      .where(eq(nodes.type, "goal"))
-      .groupBy(sql`COALESCE(${nodes.metadata}->>'status', 'active')`);
-    const breakdown: Record<string, number> = {};
-    for (const r of rows) breakdown[r.status] = r.count;
-    statusBreakdown["goal"] = breakdown;
-  }
-
-  // Thoughts: insights vs regular
+  // Special case: thought insight/regular (tag-based, not metadata)
   if (nodesByType["thought"]) {
     const [insightRow] = await db
       .select({ count: count() })
@@ -546,10 +558,9 @@ export async function getStats(
       .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
       .where(and(eq(nodes.type, "thought"), eq(nodeTags.tagName, "insight")));
     const insightCount = insightRow?.count ?? 0;
-    statusBreakdown["thought"] = {
-      insight: insightCount,
-      regular: (nodesByType["thought"] ?? 0) - insightCount,
-    };
+    if (!statusBreakdown["thought"]) statusBreakdown["thought"] = {};
+    statusBreakdown["thought"].insight = insightCount;
+    statusBreakdown["thought"].regular = (nodesByType["thought"] ?? 0) - insightCount;
   }
 
   const [linkCount] = await db.select({ count: count() }).from(nodeLinks);
