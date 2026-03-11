@@ -1,4 +1,10 @@
+import { eq } from "drizzle-orm";
 import type { TypeSchema } from "./validation.js";
+import { nodeTypes } from "./schema.js";
+import { embed } from "./ai.js";
+import { getSetting, setSetting } from "./settings.js";
+import type { Database } from "./database.js";
+import type { Env } from "./env.js";
 
 export const CORE_TYPES: Record<string, { description: string; schema: TypeSchema }> = {
   action: {
@@ -59,4 +65,56 @@ export const CORE_TYPES: Record<string, { description: string; schema: TypeSchem
 
 export function isCoreType(name: string): boolean {
   return name in CORE_TYPES;
+}
+
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+let seeded = false;
+
+export async function ensureCoreTypes(db: Database, env: Env): Promise<void> {
+  if (seeded) return;
+  await seedCoreTypes(db, env);
+  seeded = true;
+}
+
+async function seedCoreTypes(db: Database, env: Env): Promise<void> {
+  for (const [name, def] of Object.entries(CORE_TYPES)) {
+    const [existing] = await db
+      .select({ name: nodeTypes.name, description: nodeTypes.description, schema: nodeTypes.schema })
+      .from(nodeTypes)
+      .where(eq(nodeTypes.name, name));
+
+    if (!existing) {
+      const vector = await embed(`${name}: ${def.description}`, env);
+      await db.insert(nodeTypes).values({
+        name,
+        description: def.description,
+        schema: def.schema,
+        createdAt: new Date(),
+        embedding: vector,
+      });
+      continue;
+    }
+
+    const schemaChanged = JSON.stringify(existing.schema) !== JSON.stringify(def.schema);
+    const descChanged = existing.description !== def.description;
+
+    if (schemaChanged || descChanged) {
+      const updates: Partial<{ description: string; schema: Record<string, unknown>; embedding: number[] }> = {};
+      if (schemaChanged) updates.schema = def.schema;
+      if (descChanged) {
+        updates.description = def.description;
+        updates.embedding = await embed(`${name}: ${def.description}`, env);
+      }
+      await db.update(nodeTypes).set(updates).where(eq(nodeTypes.name, name));
+    }
+  }
+
+  await migrateToV2(db, env);
+}
+
+// Placeholder — filled by migration tasks (5-7)
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+async function migrateToV2(_db: Database, _env: Env): Promise<void> {
+  // Gated by core_types_migrated setting
 }
