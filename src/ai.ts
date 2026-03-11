@@ -2,7 +2,7 @@ import { getSetting } from "./settings.js";
 import type { Env } from "./env.js";
 import type { Database } from "./database.js";
 
-type LLMMessage = { role: "system" | "user"; content: string };
+export type LLMMessage = { role: "system" | "user"; content: string };
 
 export function extractAiText(response: unknown, fallback = "{}"): string {
   if (typeof response === "string") return response;
@@ -42,26 +42,32 @@ export async function embed(text: string, env: Env): Promise<number[]> {
   return data[0];
 }
 
+async function dispatchLLM(
+  messages: LLMMessage[],
+  maxTokens: number,
+  env: Env,
+  db: Database,
+  workersModel: string
+): Promise<string> {
+  const provider = (await getSetting<string>("ai_provider", db, env)) ?? "workers-ai";
+  if (provider === "gemini") {
+    return callGemini(messages, maxTokens, env);
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const response = await env.AI.run(workersModel as any, {
+    messages,
+    max_tokens: maxTokens,
+  });
+  return extractAiText(response);
+}
+
 export async function callLLM(
   messages: LLMMessage[],
   maxTokens: number,
   env: Env,
   db: Database
 ): Promise<string> {
-  const provider = (await getSetting<string>("ai_provider", db, env)) ?? "workers-ai";
-  if (provider === "gemini") {
-    return callGemini(messages, maxTokens, env);
-  }
-  return callWorkersAI(messages, maxTokens, env);
-}
-
-async function callWorkersAI(messages: LLMMessage[], maxTokens: number, env: Env): Promise<string> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const response = await env.AI.run("@cf/qwen/qwq-32b" as any, {
-    messages,
-    max_tokens: maxTokens,
-  });
-  return extractAiText(response);
+  return dispatchLLM(messages, maxTokens, env, db, "@cf/qwen/qwq-32b");
 }
 
 async function callGemini(messages: LLMMessage[], maxTokens: number, env: Env): Promise<string> {
@@ -110,15 +116,5 @@ export async function callLLMForDedup(
   env: Env,
   db: Database
 ): Promise<string> {
-  const provider = (await getSetting<string>("ai_provider", db, env)) ?? "workers-ai";
-  if (provider === "gemini") {
-    return callGemini(messages, maxTokens, env);
-  }
-  // Workers AI: use GPT-OSS-20B for dedup (lighter than QWQ-32B)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const response = await env.AI.run("@cf/openai/gpt-oss-20b" as any, {
-    messages,
-    max_tokens: maxTokens,
-  });
-  return extractAiText(response);
+  return dispatchLLM(messages, maxTokens, env, db, "@cf/openai/gpt-oss-20b");
 }
