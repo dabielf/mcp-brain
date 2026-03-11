@@ -69,11 +69,12 @@ type SearchResult = {
   score: number;
   access_count: number;
   last_accessed: string | null;
+  importance: number | null;
   links: { id: string; type: string; label: string | null; summary: string; score: number }[];
 };
 
 async function hydrateResults(
-  rows: { id: string; type: string; metadata: unknown; createdAt: Date; score: number; accessCount: number; lastAccessed: Date | null }[],
+  rows: { id: string; type: string; metadata: unknown; createdAt: Date; score: number; accessCount: number; lastAccessed: Date | null; importance: number | null }[],
   tagFilter: string[] | null,
   includeLinks: boolean,
   db: Database,
@@ -150,6 +151,7 @@ async function hydrateResults(
       score: r.score,
       access_count: r.accessCount,
       last_accessed: r.lastAccessed?.toISOString() ?? null,
+      importance: r.importance ?? null,
       links,
     };
   }));
@@ -178,6 +180,7 @@ export async function searchNodes(
   includeLinks: boolean,
   sort: "relevance" | "newest" | "oldest",
   since: string | null,
+  minImportance: number | null,
   db: Database,
   env: Env
 ): Promise<{ results: SearchResult[] }> {
@@ -206,6 +209,9 @@ export async function searchNodes(
   const conditions: ReturnType<typeof eq>[] = [];
   if (type) conditions.push(eq(nodes.type, type));
   if (sinceDate) conditions.push(sql`${nodes.createdAt} >= ${sinceDate.toISOString()}::timestamptz` as any);
+  if (minImportance !== null) {
+    conditions.push(sql`${nodes.importance} >= ${minImportance}` as any);
+  }
 
   const hasTagFilter = tagFilter && tagFilter.length > 0;
 
@@ -216,6 +222,7 @@ export async function searchNodes(
     createdAt: nodes.createdAt,
     accessCount: nodes.accessCount,
     lastAccessed: nodes.lastAccessed,
+    importance: nodes.importance,
   };
 
   const t0 = Date.now();
@@ -228,7 +235,7 @@ export async function searchNodes(
         .from(nodes)
         .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
         .where(and(inArray(nodeTags.tagName, tagFilter!), ...conditions))
-        .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.createdAt, nodes.embedding, nodes.accessCount, nodes.lastAccessed);
+        .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.createdAt, nodes.embedding, nodes.accessCount, nodes.lastAccessed, nodes.importance);
     } else {
       q = db.select(selectFields)
         .from(nodes)
@@ -256,7 +263,7 @@ export async function searchNodes(
         .from(nodes)
         .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
         .where(and(inArray(nodeTags.tagName, tagFilter!), cosineCondition, ...conditions))
-        .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.createdAt, nodes.embedding, nodes.accessCount, nodes.lastAccessed);
+        .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.createdAt, nodes.embedding, nodes.accessCount, nodes.lastAccessed, nodes.importance);
     } else {
       q = db.select({ ...selectFields, cosineScore: similarity })
         .from(nodes)
@@ -282,7 +289,7 @@ export async function searchNodes(
       .from(nodes)
       .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
       .where(and(inArray(nodeTags.tagName, tagFilter!), ...conditions))
-      .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.createdAt, nodes.embedding, nodes.accessCount, nodes.lastAccessed);
+      .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.createdAt, nodes.embedding, nodes.accessCount, nodes.lastAccessed, nodes.importance);
   } else {
     q = db.select({ ...selectFields, cosineScore: similarity })
       .from(nodes)
@@ -305,7 +312,8 @@ export async function searchNodes(
     const strength = maxCount > 0
       ? (Math.log2(r.accessCount + 1) / maxLog) * recency
       : 0;
-    return { ...r, score: 0.9 * r.cosineScore + 0.1 * strength };
+    const imp = r.importance ?? 0.5; // neutral default for unscored
+    return { ...r, score: 0.8 * r.cosineScore + 0.1 * strength + 0.1 * imp };
   });
 
   scored.sort((a, b) => b.score - a.score);

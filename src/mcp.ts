@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createDb } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
-import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, forgottenNodes, exploreConnections, consolidateNode, batchUpdate } from "./nodes.js";
+import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, forgottenNodes, exploreConnections, batchUpdate } from "./nodes.js";
 import { setSetting } from "./settings.js";
 import { listPlaybooks, loadPlaybook, managePlaybook } from "./playbooks.js";
 
@@ -100,13 +100,14 @@ export function createMcpBrainServer(env: Env) {
         include_links: z.boolean().default(false).describe("Include linked nodes in results (default: false for faster, lighter responses)"),
         sort: z.enum(["relevance", "newest", "oldest"]).default("relevance").describe("Sort order: 'relevance' (semantic, default), 'newest', or 'oldest' (chronological)"),
         since: z.string().optional().describe("Only return nodes created on or after this ISO date (e.g. '2026-03-06'). Requires timezone to be configured via set_setting."),
+        min_importance: z.coerce.number().min(0).max(1).optional().describe("Filter nodes below this importance score (0.0-1.0)"),
       },
     },
-    async ({ query, type, tags, limit, include_links, sort, since }) => {
+    async ({ query, type, tags, limit, include_links, sort, since, min_importance }) => {
       if (sort === "relevance" && !query) {
         return { content: [{ type: "text", text: JSON.stringify({ error: "A query is required when sort is 'relevance'. Provide a search query or use sort='newest' to browse chronologically." }) }] };
       }
-      const result = await searchNodes(query ?? null, type ?? null, tags ?? null, limit, include_links, sort, since ?? null, db, env);
+      const result = await searchNodes(query ?? null, type ?? null, tags ?? null, limit, include_links, sort, since ?? null, min_importance ?? null, db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
@@ -220,15 +221,13 @@ export function createMcpBrainServer(env: Env) {
   );
 
   server.registerTool(
-    "consolidate_node",
+    "trigger_consolidation",
     {
-      description: "Enrich a node's metadata by extracting facts from all its linked nodes. Use when a node's profile is sparse but has rich connections — e.g. a person with many linked thoughts but only a name. Also use when the user asks to 'build a profile', 'consolidate', or 'tell me everything about' something and the node's metadata is thin.",
-      inputSchema: {
-        node_id: z.string().describe("The node ID to consolidate"),
-      },
+      description: "Manually trigger the consolidation pipeline — scores node importance, detects cross-cutting insights, and updates profile syntheses. Use when the user asks to 'consolidate', 'update my profile', 'run consolidation', or at end of a productive session. Normally runs hourly via cron.",
     },
-    async ({ node_id }) => {
-      const result = await consolidateNode(node_id, db, env);
+    async () => {
+      const { runConsolidationPipeline } = await import("./consolidation.js");
+      const result = await runConsolidationPipeline(db, env);
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
@@ -255,10 +254,10 @@ export function createMcpBrainServer(env: Env) {
   server.registerTool(
     "set_setting",
     {
-      description: "Set a brain configuration value. Currently supports: timezone (IANA format, e.g. 'Indian/Reunion', 'America/New_York', 'Europe/Paris'). Set timezone so the brain can correctly interpret date-based queries like 'what did I save yesterday'. The user only needs to set this once.",
+      description: "Set a brain configuration value. Supports: timezone (IANA format, e.g. 'Indian/Reunion', 'America/New_York', 'Europe/Paris') — set so the brain can correctly interpret date-based queries. ai_provider ('workers-ai' or 'gemini') — switch the AI backend used for embeddings and LLM calls. The user only needs to set these once.",
       inputSchema: {
-        key: z.enum(["timezone"]).describe("Setting key to update"),
-        value: z.string().describe("Setting value (for timezone: IANA timezone string, e.g. 'Indian/Reunion')"),
+        key: z.enum(["timezone", "ai_provider"]).describe("Setting key to update"),
+        value: z.string().describe("Setting value (for timezone: IANA timezone string; for ai_provider: 'workers-ai' or 'gemini')"),
       },
     },
     async ({ key, value }) => {
@@ -271,7 +270,14 @@ export function createMcpBrainServer(env: Env) {
         await setSetting("user_timezone", value, db, env);
         return { content: [{ type: "text", text: JSON.stringify({ ok: true, key: "timezone", value }) }] };
       }
-      return { content: [{ type: "text", text: JSON.stringify({ error: `Unknown setting: "${key}". Supported: timezone.` }) }] };
+      if (key === "ai_provider") {
+        if (!["workers-ai", "gemini"].includes(value)) {
+          return { content: [{ type: "text", text: JSON.stringify({ error: `Invalid provider: "${value}". Use "workers-ai" or "gemini".` }) }] };
+        }
+        await setSetting("ai_provider", value, db, env);
+        return { content: [{ type: "text", text: JSON.stringify({ ok: true, key: "ai_provider", value }) }] };
+      }
+      return { content: [{ type: "text", text: JSON.stringify({ error: `Unknown setting: "${key}". Supported: timezone, ai_provider.` }) }] };
     }
   );
 
