@@ -216,6 +216,7 @@ Rules:
           metadata,
           createdAt: new Date(),
           embedding: vector,
+          pipelineProcessedAt: new Date(),
         });
 
         // Tag the insight node
