@@ -4,6 +4,7 @@ export interface Env {
   BRAIN_API_KEY: string;
   GEMINI_API_KEY?: string;  // Optional — only needed when ai_provider = "gemini"
   BRAIN_KV: KVNamespace;
+  OAUTH_KV: KVNamespace; // Required by @cloudflare/workers-oauth-provider (hardcoded binding name)
   OAUTH_PROVIDER: import("@cloudflare/workers-oauth-provider").OAuthHelpers;
 }
 
