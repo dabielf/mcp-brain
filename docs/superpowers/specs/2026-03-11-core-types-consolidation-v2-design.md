@@ -153,7 +153,7 @@ Receives the IDs of nodes freshly processed by `stepInsights`. Identifies anchor
 **Anchor identification algorithm:**
 
 1. Collect all tags from the processed nodes.
-2. Find candidate anchors: nodes of type `person`, `project`, or `resource` that share at least one tag with the processed set. These are "entity nodes" — the kind of nodes that accumulate knowledge over time. `thought`, `action`, `goal` are ephemeral by nature and don't anchor consolidation (they contribute material, they don't absorb it).
+2. Find candidate anchors: nodes of type `person`, `project`, or `resource`, plus `thought` nodes tagged `insight`, that share at least one tag with the processed set. These are "entity nodes" — the kind of nodes that accumulate knowledge over time. Insights are included because they represent evolving patterns and opinions that grow richer as new evidence arrives. Regular `thought`, `action`, `goal` nodes are ephemeral by nature and don't anchor consolidation (they contribute material, they don't absorb it).
 3. For each candidate anchor, count how many of the processed nodes share a tag with it AND were created after the anchor's `consolidated_at` (or all if `consolidated_at` is null). This is the "new material count."
 4. Filter: only consolidate anchors where new material count >= threshold (default: 3).
 5. Cap: process at most 5 anchors per pipeline run to limit LLM calls.
@@ -168,6 +168,7 @@ For each qualifying anchor:
    - **person**: update the 4 facets (identité, préférences, projets, relations)
    - **project**: update description with current state, recent decisions
    - **resource**: add synthesized notes from related thoughts
+   - **insight thoughts**: refine, strengthen, or nuance the pattern as new evidence accumulates
    - **custom types**: enrich freely based on available schema
 5. Merge LLM output into anchor metadata (same logic as `consolidateNode` — never touch primary field).
 6. Re-embed the anchor.
