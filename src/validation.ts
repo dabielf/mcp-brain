@@ -85,7 +85,8 @@ export function buildEmbedText(
   const parts: string[] = [type + ":"];
 
   if (primaryField && metadata[primaryField]) {
-    parts.push(String(metadata[primaryField]));
+    const primary = String(metadata[primaryField]);
+    parts.push(primary.length > 2000 ? primary.slice(0, 2000) + "…" : primary);
   }
 
   for (const [key, value] of Object.entries(metadata)) {
@@ -95,5 +96,6 @@ export function buildEmbedText(
     parts.push(key + ": " + String(value));
   }
 
-  return parts.join(" ");
+  const result = parts.join(" ");
+  return result.length > 6000 ? result.slice(0, 6000) + "…" : result;
 }
