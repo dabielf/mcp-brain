@@ -18,7 +18,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 ## Structure
 
 - `src/index.ts` — entry point: OAuth provider, MCP handler
-- `src/mcp.ts` — MCP server with 17 tools (trigger_consolidation, search with min_importance, set_setting with ai_provider)
+- `src/mcp.ts` — MCP server with 18 tools (trigger_consolidation, search with min_importance, set_setting with ai_provider, manage_quick_context)
 - `src/nodes.ts` — node CRUD, search, stats, consolidation
 - `src/types.ts` — node type CRUD
 - `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
@@ -28,6 +28,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - `src/auth.ts` — authentication helpers
 - `src/schema.ts` — Drizzle schema (6 tables with pgvector, prefixed mb_)
 - `src/database.ts` — Supabase connection
+- `src/context.ts` — ephemeral session context (KV read/write, quick handoff)
 - `src/env.ts` — Env interface, constants
 
 ## Design Philosophy
@@ -53,6 +54,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - `mb_node_links` table kept for manual links only (via link_manager)
 - `drizzle-kit push` doesn't work with Supabase pooler — use raw SQL via postgres.js
 - All table names prefixed with `mb_` for Supabase readability
+- Quick-context: ephemeral session handoff via `BRAIN_KV` (prefix `CTX:`, 24h TTL). Not persisted to DB — agent writes on sync, loads on init.
 
 ## Schema (6 tables)
 
@@ -63,13 +65,13 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - `mb_node_tags` — node_id + tag_name (composite PK)
 - `mb_playbooks` — name (PK), description, content, embedding
 
-## MCP Tools (17)
+## MCP Tools (18)
 
 Type management: create_type, list_types, update_type, delete_type
 Node CRUD: create_node, search_nodes, update_node, delete_node, batch_update
 Graph: link_manager, explore_connections
 Discovery: list_tags, update_tag, forgotten_nodes, trigger_consolidation
-Utilities: get_stats, set_setting (timezone, ai_provider)
+Utilities: get_stats, set_setting (timezone, ai_provider), manage_quick_context
 Playbooks: list_playbooks, load_playbook, manage_playbook
 
 ## Bindings (Env)
@@ -78,9 +80,9 @@ Playbooks: list_playbooks, load_playbook, manage_playbook
 
 ## Commands
 
-- `npm run dev` — local dev
-- `npm run deploy` — deploy to Cloudflare
-- `npm run typecheck` — tsc --noEmit
+- `pnpm run dev` — local dev
+- `pnpm run deploy` — deploy to Cloudflare
+- `pnpm run typecheck` — tsc --noEmit
 
 ## Auth
 
