@@ -4,7 +4,7 @@ import type { Env } from "./env.js";
 import { authenticate, jsonError, verifyApiKey, renderAuthorizePage } from "./auth.js";
 import { createMcpBrainServer } from "./mcp.js";
 import { createDb } from "./database.js";
-import { runConsolidationCron } from "./cron.js";
+import { runConsolidationPipeline } from "./consolidation.js";
 
 export type { Env };
 
@@ -78,6 +78,6 @@ export default {
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     const db = createDb(env.SUPABASE_DB_URL);
-    ctx.waitUntil(runConsolidationCron(db, env));
+    ctx.waitUntil(runConsolidationPipeline(db, env));
   },
 };

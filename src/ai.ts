@@ -1,4 +1,8 @@
+import { getSetting } from "./settings.js";
 import type { Env } from "./env.js";
+import type { Database } from "./database.js";
+
+export type LLMMessage = { role: "system" | "user"; content: string };
 
 export function extractAiText(response: unknown, fallback = "{}"): string {
   if (typeof response === "string") return response;
@@ -38,55 +42,79 @@ export async function embed(text: string, env: Env): Promise<number[]> {
   return data[0];
 }
 
-export async function synthesizeConnections(
-  newText: string,
-  relatedNodes: { id: string; name: string }[],
-  env: Env
-): Promise<Map<string, string>> {
-  if (relatedNodes.length === 0) return new Map();
-
-  try {
-    const nodeList = relatedNodes
-      .map((n, i) => `[${i + 1}] ${n.name}`)
-      .join("\n");
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const response = await env.AI.run("@cf/qwen/qwq-32b" as any, {
-      messages: [
-        {
-          role: "system",
-          content: `You connect ideas in a personal knowledge base. Given a NEW node and EXISTING nodes, explain briefly how each existing node connects to the new one. Return JSON only.
-
-Format: {"connections": [{"index": 1, "synthesis": "one sentence explaining the connection"}]}
-
-Rules:
-- One sentence per connection, max 30 words
-- Focus on WHY they connect, not WHAT they say
-- Skip weak or forced connections — only include meaningful ones
-- Write in the same language as the nodes`,
-        },
-        {
-          role: "user",
-          content: `NEW: ${newText}\n\nEXISTING:\n${nodeList}`,
-        },
-      ],
-      max_tokens: 2048,
-    });
-
-    const raw = extractAiText(response);
-    const cleaned = cleanJsonResponse(raw);
-    const parsed = JSON.parse(cleaned) as {
-      connections?: { index: number; synthesis: string }[];
-    };
-
-    const result = new Map<string, string>();
-    for (const conn of parsed.connections ?? []) {
-      const node = relatedNodes[conn.index - 1];
-      if (node) result.set(node.id, conn.synthesis);
-    }
-    return result;
-  } catch (e) {
-    console.error("synthesizeConnections failed:", e);
-    return new Map();
+async function dispatchLLM(
+  messages: LLMMessage[],
+  maxTokens: number,
+  env: Env,
+  db: Database,
+  workersModel: string
+): Promise<string> {
+  const provider = (await getSetting<string>("ai_provider", db, env)) ?? "workers-ai";
+  if (provider === "gemini") {
+    return callGemini(messages, maxTokens, env);
   }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const response = await env.AI.run(workersModel as any, {
+    messages,
+    max_tokens: maxTokens,
+  });
+  return extractAiText(response);
+}
+
+export async function callLLM(
+  messages: LLMMessage[],
+  maxTokens: number,
+  env: Env,
+  db: Database
+): Promise<string> {
+  return dispatchLLM(messages, maxTokens, env, db, "@cf/qwen/qwq-32b");
+}
+
+async function callGemini(messages: LLMMessage[], maxTokens: number, env: Env): Promise<string> {
+  if (!env.GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY not configured. Set it via `wrangler secret put GEMINI_API_KEY`.");
+  }
+
+  const systemInstruction = messages.find(m => m.role === "system");
+  const contents = messages
+    .filter(m => m.role !== "system")
+    .map(m => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.content }] }));
+
+  const body: Record<string, unknown> = {
+    contents,
+    generationConfig: { maxOutputTokens: maxTokens },
+  };
+  if (systemInstruction) {
+    body.systemInstruction = { parts: [{ text: systemInstruction.content }] };
+  }
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite-preview:generateContent?key=${env.GEMINI_API_KEY}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  );
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`Gemini API error ${res.status}: ${err}`);
+  }
+
+  const data = (await res.json()) as {
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+  };
+  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) throw new Error("Gemini returned no content");
+  return text;
+}
+
+export async function callLLMForDedup(
+  messages: LLMMessage[],
+  maxTokens: number,
+  env: Env,
+  db: Database
+): Promise<string> {
+  return dispatchLLM(messages, maxTokens, env, db, "@cf/openai/gpt-oss-20b");
 }

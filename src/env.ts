@@ -2,6 +2,7 @@ export interface Env {
   AI: Ai;
   SUPABASE_DB_URL: string;
   BRAIN_API_KEY: string;
+  GEMINI_API_KEY?: string;  // Optional — only needed when ai_provider = "gemini"
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: import("@cloudflare/workers-oauth-provider").OAuthHelpers;
 }
@@ -10,4 +11,3 @@ export interface Env {
 export const DEDUP_AUTO_MERGE = 0.85;
 export const DEDUP_LLM_THRESHOLD = 0.5;
 export const DUPLICATE_THRESHOLD = 0.92;
-

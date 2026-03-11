@@ -1,6 +1,6 @@
 import type { Env } from "./env.js";
 import { DEDUP_AUTO_MERGE, DEDUP_LLM_THRESHOLD } from "./env.js";
-import { extractAiText, cleanJsonResponse, embed } from "./ai.js";
+import { callLLMForDedup, cleanJsonResponse, embed } from "./ai.js";
 import { cosineDistance, sql, eq, and } from "drizzle-orm";
 import { nodeTypes, nodes, tags as tagsTable } from "./schema.js";
 import type { Database } from "./database.js";
@@ -48,9 +48,8 @@ export async function resolveNodeType(
       .filter(m => m.score > DEDUP_LLM_THRESHOLD)
       .map(m => m.name);
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const response = await env.AI.run("@cf/openai/gpt-oss-20b" as any, {
-      messages: [
+    try {
+      const raw = await callLLMForDedup([
         {
           role: "system",
           content: `You decide if a proposed node type is the same as an existing one. Return JSON only.
@@ -61,12 +60,7 @@ If it's genuinely new, return: {"match": null}`,
           role: "user",
           content: `Proposed: "${normalized}"\nExisting types: ${JSON.stringify(candidates)}`,
         },
-      ],
-      max_tokens: 64,
-    });
-
-    try {
-      const raw = extractAiText(response);
+      ], 64, env, db);
       const cleaned = cleanJsonResponse(raw);
       const parsed = JSON.parse(cleaned) as { match: string | null };
       if (parsed.match && candidates.includes(parsed.match)) {
@@ -161,9 +155,8 @@ export async function resolveNode(
         return { id: m.id, label };
       });
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const response = await env.AI.run("@cf/openai/gpt-oss-20b" as any, {
-      messages: [
+    try {
+      const raw = await callLLMForDedup([
         {
           role: "system",
           content: `You decide if a proposed node is the same as an existing one. Return JSON only.
@@ -174,12 +167,7 @@ If it's genuinely new, return: {"match": null}`,
           role: "user",
           content: `Proposed: "${proposedLabel}" (type: ${proposed.type})\nExisting nodes: ${JSON.stringify(candidates)}`,
         },
-      ],
-      max_tokens: 64,
-    });
-
-    try {
-      const raw = extractAiText(response);
+      ], 64, env, db);
       const cleaned = cleanJsonResponse(raw);
       const parsed = JSON.parse(cleaned) as { match: string | null };
       if (parsed.match && candidates.some(c => c.id === parsed.match)) {
@@ -246,9 +234,8 @@ export async function resolveTag(
       .filter(m => m.score > DEDUP_LLM_THRESHOLD)
       .map(m => m.name);
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const response = await env.AI.run("@cf/openai/gpt-oss-20b" as any, {
-      messages: [
+    try {
+      const raw = await callLLMForDedup([
         {
           role: "system",
           content: `You decide if a proposed tag is the same as an existing one. Return JSON only.
@@ -259,12 +246,7 @@ If it's genuinely new, return: {"match": null}`,
           role: "user",
           content: `Proposed: "${normalized}"\nExisting tags: ${JSON.stringify(candidates)}`,
         },
-      ],
-      max_tokens: 64,
-    });
-
-    try {
-      const raw = extractAiText(response);
+      ], 64, env, db);
       const cleaned = cleanJsonResponse(raw);
       const parsed = JSON.parse(cleaned) as { match: string | null };
       if (parsed.match && candidates.includes(parsed.match)) {
