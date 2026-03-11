@@ -6,18 +6,19 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 
 - **Runtime:** Cloudflare Workers (TypeScript)
 - **DB:** Supabase Postgres + pgvector (Drizzle ORM + postgres.js)
-- **AI:** Workers AI — BGE-M3 (embeddings), gpt-oss-20b (dedup LLM), QWQ-32B (synthesis)
+- **AI:** Swappable via `ai_provider` setting — Workers AI (default) or Gemini 3.1 Flash Lite. BGE-M3 for embeddings (always Workers AI). LLM calls routed through `callLLM()` / `callLLMForDedup()`.
 - **MCP:** `@modelcontextprotocol/sdk` + `agents`
 
 ## Structure
 
 - `src/index.ts` — entry point: OAuth provider, MCP handler
-- `src/mcp.ts` — MCP server with 17 tools
+- `src/mcp.ts` — MCP server with 17 tools (trigger_consolidation, search with min_importance, set_setting with ai_provider)
 - `src/nodes.ts` — node CRUD, search, stats, consolidation
 - `src/types.ts` — node type CRUD
 - `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
 - `src/validation.ts` — metadata schema validation
-- `src/ai.ts` — AI model calls: embed, synthesize
+- `src/ai.ts` — AI provider abstraction: callLLM, callLLMForDedup, embed, Gemini REST client
+- `src/consolidation.ts` — hourly pipeline: importance scoring, cross-cutting insights, profile synthesis
 - `src/auth.ts` — authentication helpers
 - `src/schema.ts` — Drizzle schema (6 tables with pgvector, prefixed mb_)
 - `src/database.ts` — Supabase connection
@@ -30,14 +31,17 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 
 ## Key Patterns
 
-- All AI model calls use `env.AI.run("@cf/..." as any, { messages })` with eslint-disable
+- All LLM calls go through `callLLM()` or `callLLMForDedup()` in `ai.ts` — routes to Workers AI or Gemini based on `ai_provider` setting
+- Embeddings always use Workers AI BGE-M3 regardless of provider
 - Response parsing handles both `response.response` and `response.choices` formats
 - Embeddings stored as `vector(1024)` columns with HNSW indexes
 - Similarity = `1 - cosineDistance()` (pgvector `<=>` returns distance 0-2)
 - 3-tier dedup: exact match → cosine >0.85 auto-merge → 0.5-0.85 LLM confirm → create new
 - No classifier — the AI assistant decides what nodes/types to create
 - NodeType schemas validate metadata on create/update (extra fields always allowed)
-- No auto-linking — connections computed live via vector search (explore_connections, consolidate_node)
+- No auto-linking — connections computed live via vector search (explore_connections)
+- Consolidation pipeline (hourly cron): scores importance (0.0-1.0), detects cross-cutting insights, synthesizes profile nodes (identité, préférences, projets, relations)
+- Profile nodes bypass dedup (direct SQL upsert matching type + facet)
 - `mb_node_links` table kept for manual links only (via link_manager)
 - `drizzle-kit push` doesn't work with Supabase pooler — use raw SQL via postgres.js
 - All table names prefixed with `mb_` for Supabase readability
@@ -45,7 +49,7 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 ## Schema (6 tables)
 
 - `mb_node_types` — name (PK), description, schema (jsonb), embedding
-- `mb_nodes` — id (uuid PK), type (FK), name, metadata (jsonb), embedding
+- `mb_nodes` — id (uuid PK), type (FK), name, metadata (jsonb), embedding, importance (real), pipeline_processed_at (timestamptz)
 - `mb_node_links` — node_a_id + node_b_id (composite PK), label, metadata (jsonb)
 - `mb_tags` — name (PK), embedding
 - `mb_node_tags` — node_id + tag_name (composite PK)
@@ -56,13 +60,13 @@ Personal second-brain on Cloudflare Workers. Everything is a node in a graph —
 Type management: create_type, list_types, update_type, delete_type
 Node CRUD: create_node, search_nodes, update_node, delete_node, batch_update
 Graph: link_manager, explore_connections
-Discovery: list_tags, update_tag, forgotten_nodes, consolidate_node
-Utilities: get_stats, set_setting
+Discovery: list_tags, update_tag, forgotten_nodes, trigger_consolidation
+Utilities: get_stats, set_setting (timezone, ai_provider)
 Playbooks: list_playbooks, load_playbook, manage_playbook
 
 ## Bindings (Env)
 
-`AI`, `OAUTH_KV`, `SUPABASE_DB_URL` (secret), `BRAIN_API_KEY` (secret)
+`AI`, `OAUTH_KV`, `SUPABASE_DB_URL` (secret), `BRAIN_API_KEY` (secret), `GEMINI_API_KEY` (secret, optional)
 
 ## Commands
 
