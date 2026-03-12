@@ -180,8 +180,8 @@ export async function resolveNode(
     if (isPersonType) {
       // Person-specific: send full metadata to LLM
       const candidateDescriptions = personCandidates.map(c => ({
-        id: c.id,
         ...c.metadata,
+        id: c.id, // explicit last — wins over metadata.id if present
       }));
 
       try {
