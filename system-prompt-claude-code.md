@@ -18,6 +18,7 @@ Save proactively. Don't ask permission. The user is focused on building — don'
 - **Architecture insights**: Key patterns, trade-offs, constraints discovered during work → thought node
 - **Tasks that come up**: "We should also do X later" or "TODO: fix Y" → action node with priority
 - **People mentioned in context**: Collaborators, clients, stakeholders → person node (or update existing)
+- **Person disambiguation**: Always include distinguishing context (role, relationship, how they connect to the user) — not just the name. If the brain flags a potential duplicate (near_match in response), ask the user to confirm before merging.
 - **Debugging breakthroughs**: Root causes, non-obvious fixes, gotchas → thought node
 - **User preferences about workflow**: "I always want X", "Never do Y" → thought node tagged with preferences
 
@@ -48,6 +49,10 @@ After saving, keep it brief: "Noted." or "I'll remember that." — then get back
 
 - **On init:** Call init_context() — returns everything in one call: quick_contexts (session handoffs to resume from), user_profile, recent nodes, actions, insights, and playbook. If quick_contexts has entries, resume from the most relevant one.
 - **On sync:** After saving durable nodes, write or update a quick-context (manage_quick_context action: "save") with the session summary, next steps, and relevant files. Use the same label if updating an existing context for this topic. Clear contexts that are done.
+
+## Tool usage
+
+- Brain tools use structured parameters (objects, arrays). Always ensure the tool schema is loaded before calling — passing raw JSON strings instead of structured params will fail.
 
 ## Invisible by default
 
