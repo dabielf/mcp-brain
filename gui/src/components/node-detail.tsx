@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api, type NodeDetail as NodeDetailType, type Connection } from "@/lib/api";
 import { TYPE_COLORS, getNodeLabel, relativeTime } from "@/lib/constants";
 import { TypeBadge } from "@/components/type-badge";
+import { DetailSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -134,16 +135,12 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <Loader2 className="h-5 w-5 animate-spin text-[#6b6b8a]" />
-      </div>
-    );
+    return <DetailSkeleton />;
   }
 
   if (!node) {
     return (
-      <div className="flex items-center justify-center h-full text-[#6b6b8a] text-sm">
+      <div className="flex items-center justify-center h-full text-[#6e6a78] text-sm">
         Node not found
       </div>
     );
@@ -154,22 +151,22 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
   );
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full animate-fadeIn">
       {/* Header */}
-      <div className="flex items-start justify-between p-4 border-b border-[#2a2a4a]">
+      <div className="flex items-start justify-between p-4 border-b border-[#2e2a38]">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 mb-1">
             <TypeBadge type={node.type} />
-            <span className="text-[10px] text-[#6b6b8a]">{relativeTime(node.created_at)}</span>
+            <span className="text-[10px] text-[#6e6a78]">{relativeTime(node.created_at)}</span>
           </div>
-          <h3 className="text-sm font-medium text-white truncate">
+          <h3 className="text-sm font-medium text-[#ece9f1] truncate">
             {getNodeLabel(node.metadata)}
           </h3>
         </div>
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7 text-[#6b6b8a] hover:text-white flex-shrink-0"
+          className="h-7 w-7 text-[#6e6a78] hover:text-[#ece9f1] flex-shrink-0"
           onClick={onClose}
         >
           <X className="h-4 w-4" />
@@ -179,15 +176,15 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
       <ScrollArea className="flex-1">
         <div className="p-4 space-y-4">
           {/* Info bar */}
-          <div className="flex items-center gap-4 text-[10px] text-[#6b6b8a]">
+          <div className="flex items-center gap-4 text-[10px] text-[#6e6a78]">
             <span>Views: {node.access_count}</span>
             {node.last_accessed && <span>Last: {relativeTime(node.last_accessed)}</span>}
             {node.importance != null && (
               <span className="flex items-center gap-1">
                 Importance:
-                <span className="inline-block w-8 h-1.5 rounded-full bg-[#2a2a4a] overflow-hidden">
+                <span className="inline-block w-8 h-1.5 rounded-full bg-[#2e2a38] overflow-hidden">
                   <span
-                    className="block h-full rounded-full bg-[#5ae85a]"
+                    className="block h-full rounded-full bg-gradient-to-r from-[#d4a04a] to-[#e5b35a]"
                     style={{ width: `${Math.round(node.importance * 100)}%` }}
                   />
                 </span>
@@ -196,29 +193,29 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
             )}
           </div>
 
-          <Separator className="bg-[#2a2a4a]" />
+          <Separator className="bg-[#2e2a38]" />
 
           {/* Metadata fields */}
           <div>
-            <h4 className="text-[11px] text-[#6b6b8a] uppercase tracking-wider mb-2">Metadata</h4>
+            <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-wider mb-2 font-[family-name:var(--font-mono)]">Metadata</h4>
             <div className="space-y-1.5">
               {metadataEntries.map(([key, value]) => (
                 <div key={key} className="group">
                   {editingField === key ? (
                     <div className="flex items-center gap-1">
-                      <span className="text-[11px] text-[#6b6b8a] w-20 flex-shrink-0">{key}</span>
+                      <span className="text-[11px] text-[#6e6a78] w-20 flex-shrink-0">{key}</span>
                       <Input
                         value={editValue}
                         onChange={(e) => setEditValue(e.target.value)}
                         onBlur={saveField}
                         onKeyDown={handleFieldKeyDown}
                         autoFocus
-                        className="h-7 text-xs bg-[#0f0f1a] border-[#4a4a8a] flex-1"
+                        className="h-7 text-xs bg-[#100f14] border-[#d4a04a] flex-1"
                       />
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-6 w-6 text-[#5ae85a]"
+                        className="h-6 w-6 text-[#4ade80]"
                         onClick={saveField}
                       >
                         <Check className="h-3 w-3" />
@@ -226,13 +223,13 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
                     </div>
                   ) : (
                     <div
-                      className="flex items-start gap-2 rounded px-1 py-0.5 -mx-1 cursor-pointer hover:bg-[#2a2a4a]/50 transition-colors"
+                      className="flex items-start gap-2 rounded px-1 py-0.5 -mx-1 cursor-pointer hover:bg-[#2e2a38]/50 transition-colors"
                       onClick={() => handleFieldEdit(key)}
                     >
-                      <span className="text-[11px] text-[#6b6b8a] w-20 flex-shrink-0 pt-px">
+                      <span className="text-[11px] text-[#6e6a78] w-20 flex-shrink-0 pt-px">
                         {key}
                       </span>
-                      <span className="text-xs text-[#e0e0e0] break-all">
+                      <span className="text-xs text-[#ece9f1] break-all">
                         {typeof value === "string"
                           ? value
                           : typeof value === "boolean"
@@ -244,21 +241,21 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
                 </div>
               ))}
               {metadataEntries.length === 0 && (
-                <p className="text-xs text-[#6b6b8a] italic">No metadata</p>
+                <p className="text-xs text-[#6e6a78] italic">No metadata</p>
               )}
             </div>
           </div>
 
-          <Separator className="bg-[#2a2a4a]" />
+          <Separator className="bg-[#2e2a38]" />
 
           {/* Tags */}
           <div>
-            <h4 className="text-[11px] text-[#6b6b8a] uppercase tracking-wider mb-2">Tags</h4>
+            <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-wider mb-2 font-[family-name:var(--font-mono)]">Tags</h4>
             <div className="flex flex-wrap gap-1.5">
               {node.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="text-[11px] px-2 py-0.5 rounded-full bg-[#2a2a4a] text-[#9b9bbb] flex items-center gap-1 group"
+                  className="text-[11px] px-2 py-0.5 rounded-full bg-[#2e2a38] text-[#9d99a8] flex items-center gap-1 group"
                 >
                   {tag}
                   <X
@@ -284,12 +281,12 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
                   }}
                   autoFocus
                   placeholder="tag name"
-                  className="h-6 w-24 text-[11px] px-2 bg-[#0f0f1a] border-[#4a4a8a]"
+                  className="h-6 w-24 text-[11px] px-2 bg-[#100f14] border-[#d4a04a]"
                 />
               ) : (
                 <button
                   onClick={() => setAddingTag(true)}
-                  className="text-[11px] px-2 py-0.5 rounded-full border border-dashed border-[#2a2a4a] text-[#6b6b8a] hover:border-[#4a4a8a] hover:text-[#9b9bbb] transition-colors flex items-center gap-0.5"
+                  className="text-[11px] px-2 py-0.5 rounded-full border border-dashed border-[#2e2a38] text-[#6e6a78] hover:border-[#d4a04a] hover:text-[#9d99a8] transition-colors flex items-center gap-0.5"
                 >
                   <Plus className="h-3 w-3" />
                   add
@@ -298,11 +295,11 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
             </div>
           </div>
 
-          <Separator className="bg-[#2a2a4a]" />
+          <Separator className="bg-[#2e2a38]" />
 
           {/* Related connections */}
           <div>
-            <h4 className="text-[11px] text-[#6b6b8a] uppercase tracking-wider mb-2">
+            <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-wider mb-2 font-[family-name:var(--font-mono)]">
               Related ({connections.length})
             </h4>
             {connections.length > 0 ? (
@@ -310,20 +307,20 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
                 {connections.map((conn) => (
                   <div
                     key={conn.id}
-                    className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-[#2a2a4a]/50 cursor-default transition-colors"
+                    className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-[#2e2a38]/50 cursor-default transition-colors"
                   >
                     <TypeBadge type={conn.type} />
-                    <span className="text-xs text-[#e0e0e0] truncate flex-1">
+                    <span className="text-xs text-[#ece9f1] truncate flex-1">
                       {conn.summary || conn.label || conn.id.slice(0, 8)}
                     </span>
                     <span
                       className="text-[10px] font-mono flex-shrink-0"
                       style={{
                         color: conn.score > 0.7
-                          ? "#5ae85a"
+                          ? "#4ade80"
                           : conn.score > 0.4
                             ? "#e8a44a"
-                            : "#6b6b8a",
+                            : "#6e6a78",
                       }}
                     >
                       {Math.round(conn.score * 100)}%
@@ -332,26 +329,26 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-[#6b6b8a] italic">No related nodes found</p>
+              <p className="text-xs text-[#6e6a78] italic">No related nodes found</p>
             )}
           </div>
 
           {/* Manual links */}
           {node.links.length > 0 && (
             <>
-              <Separator className="bg-[#2a2a4a]" />
+              <Separator className="bg-[#2e2a38]" />
               <div>
-                <h4 className="text-[11px] text-[#6b6b8a] uppercase tracking-wider mb-2">
+                <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-wider mb-2 font-[family-name:var(--font-mono)]">
                   Links ({node.links.length})
                 </h4>
                 <div className="space-y-1">
                   {node.links.map((link) => (
                     <div
                       key={link.node_id}
-                      className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-[#2a2a4a]/50 cursor-default text-xs text-[#e0e0e0]"
+                      className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-[#2e2a38]/50 cursor-default text-xs text-[#ece9f1]"
                     >
                       {link.label && (
-                        <span className="text-[10px] text-[#6b6b8a]">{link.label}</span>
+                        <span className="text-[10px] text-[#6e6a78]">{link.label}</span>
                       )}
                       <span className="truncate">{link.node_id.slice(0, 8)}</span>
                     </div>
@@ -364,11 +361,11 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
       </ScrollArea>
 
       {/* Footer actions */}
-      <div className="flex items-center gap-2 p-3 border-t border-[#2a2a4a]">
+      <div className="flex items-center gap-2 p-3 border-t border-[#2e2a38]">
         <Button
           variant="ghost"
           size="sm"
-          className="text-xs text-[#9b9bbb] gap-1 flex-1"
+          className="text-xs text-[#d4a04a] gap-1 flex-1 hover:text-[#e5b35a]"
           onClick={() => navigate(`/graph/${nodeId}`)}
         >
           <Network className="h-3 w-3" />
@@ -387,15 +384,15 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
 
       {/* Delete confirmation */}
       <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <DialogContent className="bg-[#1a1a2e] border-[#2a2a4a] text-[#e0e0e0]">
+        <DialogContent className="bg-[#1a1822] border-[#2e2a38] text-[#ece9f1]">
           <DialogHeader>
             <DialogTitle>Delete node</DialogTitle>
-            <DialogDescription className="text-[#6b6b8a]">
+            <DialogDescription className="text-[#6e6a78]">
               Are you sure you want to delete &ldquo;{getNodeLabel(node.metadata)}&rdquo;? This action cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setShowDeleteDialog(false)} className="text-[#9b9bbb]">
+            <Button variant="ghost" onClick={() => setShowDeleteDialog(false)} className="text-[#9d99a8]">
               Cancel
             </Button>
             <Button variant="destructive" onClick={handleDelete} disabled={deleting}>

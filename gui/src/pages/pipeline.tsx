@@ -5,8 +5,8 @@ import { TYPE_COLORS, getNodeLabel, relativeTime } from "@/lib/constants";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { TypeBadge } from "@/components/type-badge";
+import { StatSkeleton, CardSkeleton } from "@/components/skeleton";
 import {
-  Loader2,
   Network,
   Link2,
   Tag,
@@ -17,6 +17,7 @@ import {
   Brain,
   Layers,
   Eye,
+  Loader2,
 } from "lucide-react";
 
 // ── Stat Card ──────────────────────────────────────────────────────────────
@@ -29,12 +30,14 @@ interface StatCardProps {
 
 function StatCard({ label, value, icon }: StatCardProps) {
   return (
-    <Card className="bg-[#1a1a2e] border-[#2a2a4a]">
+    <Card className="bg-[#1a1822] border-[#2e2a38]">
       <CardContent className="p-5 flex items-center gap-4">
-        <div className="text-[#6b6b8a]">{icon}</div>
+        <div className="text-[#6e6a78]">{icon}</div>
         <div>
-          <p className="text-2xl font-bold text-white tabular-nums">{value.toLocaleString()}</p>
-          <p className="text-xs text-[#6b6b8a] mt-0.5">{label}</p>
+          <p className="text-2xl font-bold text-[#ece9f1] tabular-nums font-[family-name:var(--font-mono)]">
+            {value.toLocaleString()}
+          </p>
+          <p className="text-xs text-[#6e6a78] mt-0.5">{label}</p>
         </div>
       </CardContent>
     </Card>
@@ -50,16 +53,16 @@ function TypeBreakdown({ nodesByType }: { nodesByType: Record<string, number> })
   if (sorted.length === 0) return null;
 
   return (
-    <Card className="bg-[#1a1a2e] border-[#2a2a4a]">
+    <Card className="bg-[#1a1822] border-[#2e2a38]">
       <CardHeader className="pb-2">
-        <CardTitle className="text-sm font-semibold text-[#e0e0e0] flex items-center gap-2">
-          <Layers className="h-4 w-4 text-[#6b6b8a]" />
+        <CardTitle className="text-sm font-semibold text-[#ece9f1] flex items-center gap-2">
+          <Layers className="h-4 w-4 text-[#6e6a78]" />
           Type Breakdown
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         {sorted.map(([type, count]) => {
-          const color = TYPE_COLORS[type] || "#6b6b8a";
+          const color = TYPE_COLORS[type] || "#6e6a78";
           const pct = total > 0 ? (count / total) * 100 : 0;
           return (
             <div key={type} className="space-y-1">
@@ -67,11 +70,11 @@ function TypeBreakdown({ nodesByType }: { nodesByType: Record<string, number> })
                 <span className="text-xs font-medium" style={{ color }}>
                   {type}
                 </span>
-                <span className="text-xs text-[#6b6b8a] tabular-nums">
+                <span className="text-xs text-[#6e6a78] tabular-nums font-[family-name:var(--font-mono)]">
                   {count.toLocaleString()}
                 </span>
               </div>
-              <div className="h-1.5 rounded-full bg-[#2a2a4a] overflow-hidden">
+              <div className="h-1.5 rounded-full bg-[#2e2a38] overflow-hidden">
                 <div
                   className="h-full rounded-full transition-all duration-500"
                   style={{ width: `${pct}%`, backgroundColor: color }}
@@ -95,47 +98,47 @@ function PipelineRunRow({ run }: { run: PipelineRun }) {
 
   if (run.skipped) {
     return (
-      <div className="flex items-center gap-3 py-2.5 border-b border-[#2a2a4a] last:border-0">
-        <SkipForward className="h-3.5 w-3.5 text-[#4a4a7a] flex-shrink-0" />
-        <span className="text-xs text-[#6b6b8a] flex-1">Skipped</span>
-        <span className="text-[10px] text-[#4a4a7a]">{ts}</span>
+      <div className="flex items-center gap-3 py-2.5 border-b border-[#2e2a38] last:border-0">
+        <SkipForward className="h-3.5 w-3.5 text-[#6e6a78] flex-shrink-0" />
+        <span className="text-xs text-[#6e6a78] flex-1">Skipped</span>
+        <span className="text-[10px] text-[#6e6a78] font-[family-name:var(--font-mono)]">{ts}</span>
       </div>
     );
   }
 
   return (
-    <div className="flex items-center gap-3 py-2.5 border-b border-[#2a2a4a] last:border-0">
-      <CheckCircle2 className="h-3.5 w-3.5 text-[#5ae85a] flex-shrink-0" />
+    <div className="flex items-center gap-3 py-2.5 border-b border-[#2e2a38] last:border-0">
+      <CheckCircle2 className="h-3.5 w-3.5 text-[#4ade80] flex-shrink-0" />
       <div className="flex-1 min-w-0">
         <div className="flex flex-wrap gap-x-3 gap-y-0.5">
           {scored > 0 && (
-            <span className="text-[11px] text-[#9b9bbb]">
-              <span className="text-[#e0e0e0] font-medium">{scored}</span> scored
+            <span className="text-[11px] text-[#9d99a8]">
+              <span className="text-[#ece9f1] font-medium">{scored}</span> scored
             </span>
           )}
           {insights > 0 && (
-            <span className="text-[11px] text-[#9b9bbb]">
-              <span className="text-[#e0e0e0] font-medium">{insights}</span>{" "}
+            <span className="text-[11px] text-[#9d99a8]">
+              <span className="text-[#ece9f1] font-medium">{insights}</span>{" "}
               {insights === 1 ? "insight" : "insights"}
             </span>
           )}
           {anchors > 0 && (
-            <span className="text-[11px] text-[#9b9bbb]">
-              <span className="text-[#e0e0e0] font-medium">{anchors}</span>{" "}
+            <span className="text-[11px] text-[#9d99a8]">
+              <span className="text-[#ece9f1] font-medium">{anchors}</span>{" "}
               {anchors === 1 ? "anchor" : "anchors"} consolidated
             </span>
           )}
           {scored === 0 && insights === 0 && anchors === 0 && (
-            <span className="text-[11px] text-[#6b6b8a]">No changes</span>
+            <span className="text-[11px] text-[#6e6a78]">No changes</span>
           )}
         </div>
       </div>
       <div className="flex items-center gap-2 flex-shrink-0">
-        <span className="text-[10px] text-[#4a4a7a] flex items-center gap-1">
+        <span className="text-[10px] text-[#6e6a78] flex items-center gap-1 font-[family-name:var(--font-mono)]">
           <Clock className="h-2.5 w-2.5" />
           {run.ms >= 1000 ? `${(run.ms / 1000).toFixed(1)}s` : `${run.ms}ms`}
         </span>
-        <span className="text-[10px] text-[#4a4a7a]">{ts}</span>
+        <span className="text-[10px] text-[#6e6a78] font-[family-name:var(--font-mono)]">{ts}</span>
       </div>
     </div>
   );
@@ -148,21 +151,23 @@ function ForgottenRow({ node, onClick }: { node: ForgottenNode; onClick: () => v
   return (
     <button
       onClick={onClick}
-      className="w-full text-left flex items-center gap-3 py-2.5 border-b border-[#2a2a4a] last:border-0 hover:bg-[#1e1e38] -mx-2 px-2 rounded transition-colors group"
+      className="w-full text-left flex items-center gap-3 py-2.5 border-b border-[#2e2a38] last:border-0 hover:bg-[#231f2b] -mx-2 px-2 rounded transition-colors group"
     >
       <TypeBadge type={node.type} />
-      <span className="flex-1 min-w-0 text-xs text-[#c0c0d8] group-hover:text-white transition-colors truncate">
+      <span className="flex-1 min-w-0 text-xs text-[#ece9f1] group-hover:text-white transition-colors truncate">
         {label}
       </span>
       <div className="flex items-center gap-2 flex-shrink-0">
-        <span className="text-[10px] text-[#4a4a7a] flex items-center gap-1">
+        <span className="text-[10px] text-[#6e6a78] flex items-center gap-1 font-[family-name:var(--font-mono)]">
           <Eye className="h-2.5 w-2.5" />
           {node.access_count}
         </span>
         {node.last_accessed ? (
-          <span className="text-[10px] text-[#4a4a7a]">{relativeTime(node.last_accessed)}</span>
+          <span className="text-[10px] text-[#6e6a78] font-[family-name:var(--font-mono)]">
+            {relativeTime(node.last_accessed)}
+          </span>
         ) : (
-          <span className="text-[10px] text-[#4a4a7a]">never</span>
+          <span className="text-[10px] text-[#6e6a78]">never</span>
         )}
       </div>
     </button>
@@ -221,8 +226,29 @@ export function Pipeline() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <Loader2 className="h-6 w-6 animate-spin text-[#6b6b8a]" />
+      <div className="p-6 flex flex-col h-full overflow-auto space-y-6">
+        {/* Header skeleton */}
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">
+              Pipeline
+            </h2>
+            <p className="text-xs text-[#6e6a78] mt-0.5">
+              Consolidation engine — scores importance, generates insights, enriches anchors
+            </p>
+          </div>
+        </div>
+        {/* Stat skeletons */}
+        <div className="grid grid-cols-3 gap-3 stagger-children">
+          <StatSkeleton />
+          <StatSkeleton />
+          <StatSkeleton />
+        </div>
+        {/* Card skeletons */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pb-4 stagger-children">
+          <CardSkeleton />
+          <CardSkeleton />
+        </div>
       </div>
     );
   }
@@ -232,8 +258,10 @@ export function Pipeline() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-white">Pipeline</h2>
-          <p className="text-xs text-[#6b6b8a] mt-0.5">
+          <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">
+            Pipeline
+          </h2>
+          <p className="text-xs text-[#6e6a78] mt-0.5">
             Consolidation engine — scores importance, generates insights, enriches anchors
           </p>
         </div>
@@ -241,7 +269,7 @@ export function Pipeline() {
           size="sm"
           onClick={handleTrigger}
           disabled={triggering || triggered}
-          className="gap-2 bg-[#4a4aaa] hover:bg-[#5a5ac0] text-white border-0"
+          className="gap-2 bg-[#d4a04a] hover:bg-[#e5b35a] text-[#100f14] font-medium border-0"
         >
           {triggering ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -256,7 +284,7 @@ export function Pipeline() {
 
       {/* Stats row */}
       {stats && (
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-3 gap-3 stagger-children">
           <StatCard
             label="Total nodes"
             value={stats.total_nodes}
@@ -283,18 +311,18 @@ export function Pipeline() {
         )}
 
         {/* Consolidation History */}
-        <Card className="bg-[#1a1a2e] border-[#2a2a4a] lg:col-span-1">
+        <Card className="bg-[#1a1822] border-[#2e2a38] lg:col-span-1">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold text-[#e0e0e0] flex items-center gap-2">
-              <Brain className="h-4 w-4 text-[#6b6b8a]" />
+            <CardTitle className="text-sm font-semibold text-[#ece9f1] flex items-center gap-2">
+              <Brain className="h-4 w-4 text-[#6e6a78]" />
               Recent Runs
             </CardTitle>
           </CardHeader>
           <CardContent>
             {runs.length === 0 ? (
-              <p className="text-xs text-[#6b6b8a]">No pipeline history yet.</p>
+              <p className="text-xs text-[#6e6a78]">No pipeline history yet.</p>
             ) : (
-              <div>
+              <div className="stagger-children">
                 {runs.slice(0, 20).map((run, i) => (
                   <PipelineRunRow key={`${run.timestamp}-${i}`} run={run} />
                 ))}
@@ -304,18 +332,18 @@ export function Pipeline() {
         </Card>
 
         {/* Forgotten Nodes */}
-        <Card className="bg-[#1a1a2e] border-[#2a2a4a] lg:col-span-1">
+        <Card className="bg-[#1a1822] border-[#2e2a38] lg:col-span-1">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold text-[#e0e0e0] flex items-center gap-2">
-              <Eye className="h-4 w-4 text-[#6b6b8a]" />
+            <CardTitle className="text-sm font-semibold text-[#ece9f1] flex items-center gap-2">
+              <Eye className="h-4 w-4 text-[#6e6a78]" />
               Forgotten Nodes
             </CardTitle>
           </CardHeader>
           <CardContent>
             {forgotten.length === 0 ? (
-              <p className="text-xs text-[#6b6b8a]">No neglected nodes found.</p>
+              <p className="text-xs text-[#6e6a78]">No neglected nodes found.</p>
             ) : (
-              <div>
+              <div className="stagger-children">
                 {forgotten.map((node) => (
                   <ForgottenRow
                     key={node.id}

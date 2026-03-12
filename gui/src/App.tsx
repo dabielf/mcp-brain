@@ -26,7 +26,7 @@ export default function App() {
 
 function AuthenticatedLayout() {
   return (
-    <div className="flex h-screen bg-[#0f0f1a] text-[#e0e0e0]">
+    <div className="flex h-screen bg-[#100f14] text-[#ece9f1]">
       <Sidebar />
       <main className="flex-1 overflow-auto">
         <Routes>

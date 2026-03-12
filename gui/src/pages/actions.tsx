@@ -4,6 +4,7 @@ import { getNodeLabel, relativeTime } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { NodeDetail } from "@/components/node-detail";
+import { CardGridSkeleton } from "@/components/skeleton";
 import { Check, RotateCcw, Loader2, CalendarClock } from "lucide-react";
 
 function isOverdue(dueDate: string, resolved: boolean): boolean {
@@ -14,7 +15,7 @@ function isOverdue(dueDate: string, resolved: boolean): boolean {
 const PRIORITY_COLORS: Record<string, string> = {
   high: "text-red-400 border-red-400/40 bg-red-400/10",
   medium: "text-[#e8a44a] border-[#e8a44a]/40 bg-[#e8a44a]/10",
-  low: "text-[#6b6b8a] border-[#6b6b8a]/40 bg-[#6b6b8a]/10",
+  low: "text-[#6e6a78] border-[#6e6a78]/40 bg-[#6e6a78]/10",
 };
 
 interface ActionCardProps {
@@ -34,8 +35,8 @@ function ActionCard({ node, onToggle, onSelect, toggling }: ActionCardProps) {
   return (
     <div
       className={[
-        "bg-[#1a1a2e] border rounded-lg p-3 cursor-pointer transition-colors hover:border-[#4a4a8a] group",
-        overdue ? "border-l-2 border-l-red-500 border-[#2a2a4a]" : "border-[#2a2a4a]",
+        "bg-[#1a1822] border rounded-lg p-3 cursor-pointer transition-colors hover:border-[#d4a04a40] group",
+        overdue ? "border-l-2 border-l-red-500 border-[#2e2a38]" : "border-[#2e2a38]",
       ].join(" ")}
       onClick={() => onSelect(node.id)}
     >
@@ -43,7 +44,7 @@ function ActionCard({ node, onToggle, onSelect, toggling }: ActionCardProps) {
         <p
           className={[
             "text-sm leading-snug flex-1 min-w-0",
-            resolved ? "line-through text-[#6b6b8a]" : "text-[#e0e0e0]",
+            resolved ? "line-through text-[#6e6a78]" : "text-[#ece9f1]",
           ].join(" ")}
         >
           {label}
@@ -54,8 +55,8 @@ function ActionCard({ node, onToggle, onSelect, toggling }: ActionCardProps) {
           className={[
             "h-6 w-6 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity",
             resolved
-              ? "text-[#6b6b8a] hover:text-[#e0e0e0]"
-              : "text-[#5ae85a] hover:text-[#5ae85a]",
+              ? "text-[#6e6a78] hover:text-[#ece9f1]"
+              : "text-[#4ade80] hover:text-[#4ade80]",
           ].join(" ")}
           disabled={toggling}
           onClick={(e) => {
@@ -89,14 +90,14 @@ function ActionCard({ node, onToggle, onSelect, toggling }: ActionCardProps) {
           <span
             className={[
               "text-[10px] flex items-center gap-0.5",
-              overdue ? "text-red-400" : "text-[#6b6b8a]",
+              overdue ? "text-red-400" : "text-[#6e6a78]",
             ].join(" ")}
           >
             <CalendarClock className="h-3 w-3" />
             {dueDate}
           </span>
         )}
-        <span className="text-[10px] text-[#6b6b8a] ml-auto">
+        <span className="text-[10px] text-[#6e6a78] ml-auto">
           {relativeTime(node.created_at)}
         </span>
       </div>
@@ -126,7 +127,7 @@ function KanbanColumn({
   return (
     <div className="flex flex-col flex-1 min-w-0 min-h-0">
       <div className="flex items-center gap-2 mb-3 px-1">
-        <h3 className="text-sm font-semibold text-[#e0e0e0]">{title}</h3>
+        <h3 className="text-sm font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">{title}</h3>
         <span
           className="text-[11px] px-1.5 py-0.5 rounded-full font-medium"
           style={{ background: `${accent}22`, color: accent }}
@@ -135,9 +136,9 @@ function KanbanColumn({
         </span>
       </div>
       <ScrollArea className="flex-1">
-        <div className="space-y-2 pr-2">
+        <div className="space-y-2 pr-2 stagger-children">
           {nodes.length === 0 ? (
-            <p className="text-[#6b6b8a] text-sm italic px-1">None</p>
+            <p className="text-[#6e6a78] text-sm italic px-1">None</p>
           ) : (
             nodes.map((node) => (
               <ActionCard
@@ -214,11 +215,12 @@ export function Actions() {
       {/* Kanban board */}
       <div className="flex flex-col flex-1 min-w-0 p-6 overflow-hidden">
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-lg font-semibold text-white">Actions</h2>
-          {loading && <Loader2 className="h-4 w-4 animate-spin text-[#6b6b8a]" />}
+          <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">Actions</h2>
         </div>
 
-        {!loading && (
+        {loading ? (
+          <CardGridSkeleton count={4} cols="grid-cols-1 sm:grid-cols-2" />
+        ) : (
           <div className="flex gap-6 flex-1 min-h-0 overflow-hidden">
             <KanbanColumn
               title="Pending"
@@ -229,7 +231,7 @@ export function Actions() {
               onSelect={handleSelect}
               accent="#e8a44a"
             />
-            <div className="w-px bg-[#2a2a4a] flex-shrink-0" />
+            <div className="w-px bg-[#2e2a38] flex-shrink-0" />
             <KanbanColumn
               title="Resolved"
               count={resolved.length}
@@ -237,7 +239,7 @@ export function Actions() {
               togglingId={togglingId}
               onToggle={handleToggle}
               onSelect={handleSelect}
-              accent="#5ae85a"
+              accent="#4ade80"
             />
           </div>
         )}
@@ -245,7 +247,7 @@ export function Actions() {
 
       {/* Node detail panel */}
       {selectedId && (
-        <div className="w-80 border-l border-[#2a2a4a] flex flex-col overflow-hidden flex-shrink-0">
+        <div className="w-80 border-l border-[#2e2a38] flex flex-col overflow-hidden flex-shrink-0">
           <NodeDetail
             nodeId={selectedId}
             onClose={() => setSelectedId(null)}

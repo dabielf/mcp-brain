@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { api, type Node } from "@/lib/api";
 import { TYPE_COLORS, getNodeLabel, relativeTime, truncate } from "@/lib/constants";
 import { TypeBadge } from "@/components/type-badge";
+import { NodeListSkeleton } from "@/components/skeleton";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -164,14 +165,14 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
   return (
     <div className="flex flex-col h-full">
       {/* Search */}
-      <div className="p-4 space-y-3 border-b border-[#2a2a4a]">
+      <div className="p-4 space-y-3 border-b border-[#2e2a38]">
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#6b6b8a]" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#6e6a78]" />
           <Input
             placeholder="Search nodes..."
             value={query}
             onChange={(e) => handleQueryChange(e.target.value)}
-            className="pl-9 bg-[#0f0f1a] border-[#2a2a4a] text-[#e0e0e0] placeholder:text-[#6b6b8a]"
+            className="pl-9 bg-[#100f14] border-[#2e2a38] text-[#ece9f1] placeholder:text-[#6e6a78]"
           />
         </div>
 
@@ -186,7 +187,7 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
                 onClick={() => toggleType(type)}
                 className="text-[11px] px-2 py-0.5 rounded-full font-medium transition-colors"
                 style={{
-                  color: active ? "#0f0f1a" : color,
+                  color: active ? "#100f14" : color,
                   backgroundColor: active ? color : `${color}18`,
                   borderWidth: 1,
                   borderColor: active ? color : `${color}40`,
@@ -204,7 +205,7 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
             {tagFilter.map((tag) => (
               <span
                 key={tag}
-                className="text-[11px] px-2 py-0.5 rounded-full bg-[#2a2a4a] text-[#9b9bbb] flex items-center gap-1"
+                className="text-[11px] px-2 py-0.5 rounded-full bg-[#2e2a38] text-[#9d99a8] flex items-center gap-1"
               >
                 {tag}
                 <X
@@ -218,34 +219,34 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
 
         {/* Sort dropdown */}
         <div className="flex items-center justify-between">
-          <span className="text-[11px] text-[#6b6b8a] uppercase tracking-wider">
+          <span className="text-[11px] text-[#6e6a78] uppercase tracking-wider font-[family-name:var(--font-mono)]">
             {nodes.length} result{nodes.length !== 1 ? "s" : ""}
           </span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="text-[#9b9bbb] h-7 text-xs gap-1">
+              <Button variant="ghost" size="sm" className="text-[#9d99a8] h-7 text-xs gap-1">
                 {sort === "newest" ? "Newest" : sort === "relevance" ? "Relevance" : "Importance"}
                 <ChevronDown className="h-3 w-3" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="bg-[#1a1a2e] border-[#2a2a4a]"
+              className="bg-[#1a1822] border-[#2e2a38]"
             >
-              <DropdownMenuItem onClick={() => setSort("newest")} className="text-[#e0e0e0] text-xs">
+              <DropdownMenuItem onClick={() => setSort("newest")} className="text-[#ece9f1] text-xs">
                 Newest
               </DropdownMenuItem>
               {query.trim() && (
                 <DropdownMenuItem
                   onClick={() => setSort("relevance")}
-                  className="text-[#e0e0e0] text-xs"
+                  className="text-[#ece9f1] text-xs"
                 >
                   Relevance
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem
                 onClick={() => setSort("importance")}
-                className="text-[#e0e0e0] text-xs"
+                className="text-[#ece9f1] text-xs"
               >
                 Importance
               </DropdownMenuItem>
@@ -256,13 +257,13 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
 
       {/* Bulk action bar */}
       {selectedIds.size > 0 && (
-        <div className="flex items-center gap-2 px-4 py-2 bg-[#1a1a2e] border-b border-[#2a2a4a]">
-          <span className="text-xs text-[#9b9bbb]">{selectedIds.size} selected</span>
+        <div className="flex items-center gap-2 px-4 py-2 bg-[#1a1822] border-b border-[#2e2a38]">
+          <span className="text-xs text-[#9d99a8]">{selectedIds.size} selected</span>
           <div className="flex-1" />
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 text-xs text-[#9b9bbb] gap-1"
+            className="h-7 text-xs text-[#9d99a8] gap-1"
             onClick={() => setShowTagDialog(true)}
           >
             <Tag className="h-3 w-3" /> Tag
@@ -278,7 +279,7 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 text-xs text-[#6b6b8a]"
+            className="h-7 text-xs text-[#6e6a78]"
             onClick={() => setSelectedIds(new Set())}
           >
             <X className="h-3 w-3" />
@@ -288,80 +289,84 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
 
       {/* Node list */}
       <ScrollArea className="flex-1">
-        <div className="divide-y divide-[#2a2a4a]/50">
-          {nodes.map((node) => (
-            <div
-              key={node.id}
-              className={`flex items-start gap-3 px-4 py-3 cursor-pointer transition-colors hover:bg-[#1a1a2e] ${
-                selectedId === node.id ? "bg-[#1a1a2e] border-l-2 border-l-[#4a4a8a]" : ""
-              }`}
-              onClick={() => onSelect(node.id)}
-            >
-              {/* Checkbox */}
+        {loading && nodes.length === 0 ? (
+          <NodeListSkeleton />
+        ) : (
+          <div className="divide-y divide-[#2e2a38]/50 stagger-children">
+            {nodes.map((node) => (
               <div
-                className="mt-0.5 flex-shrink-0"
-                onClick={(e) => toggleSelect(node.id, e)}
+                key={node.id}
+                className={`flex items-start gap-3 px-4 py-3 cursor-pointer transition-colors hover:bg-[#231f2b] ${
+                  selectedId === node.id ? "bg-[#231f2b] border-l-2 border-l-[#d4a04a]" : ""
+                }`}
+                onClick={() => onSelect(node.id)}
               >
+                {/* Checkbox */}
                 <div
-                  className={`h-4 w-4 rounded border transition-colors flex items-center justify-center ${
-                    selectedIds.has(node.id)
-                      ? "bg-[#4a4a8a] border-[#4a4a8a]"
-                      : "border-[#2a2a4a] hover:border-[#4a4a8a]"
-                  }`}
+                  className="mt-0.5 flex-shrink-0"
+                  onClick={(e) => toggleSelect(node.id, e)}
                 >
-                  {selectedIds.has(node.id) && (
-                    <svg className="h-3 w-3 text-white" viewBox="0 0 12 12" fill="none">
-                      <path d="M2 6l3 3 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                  <div
+                    className={`h-4 w-4 rounded border transition-colors flex items-center justify-center ${
+                      selectedIds.has(node.id)
+                        ? "bg-[#d4a04a] border-[#d4a04a]"
+                        : "border-[#2e2a38] hover:border-[#d4a04a]"
+                    }`}
+                  >
+                    {selectedIds.has(node.id) && (
+                      <svg className="h-3 w-3 text-white" viewBox="0 0 12 12" fill="none">
+                        <path d="M2 6l3 3 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
+                  </div>
+                </div>
+
+                {/* Content */}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-[#ece9f1] truncate">
+                      {truncate(getNodeLabel(node.metadata), 60)}
+                    </span>
+                    <TypeBadge type={node.type} />
+                  </div>
+                  {/* Tags */}
+                  {node.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {node.tags.slice(0, 4).map((tag) => (
+                        <span
+                          key={tag}
+                          className="text-[10px] px-1.5 py-0 rounded bg-[#2e2a38]/50 text-[#6e6a78]"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                      {node.tags.length > 4 && (
+                        <span className="text-[10px] text-[#6e6a78]">+{node.tags.length - 4}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Right side: importance + time */}
+                <div className="flex flex-col items-end gap-1 flex-shrink-0">
+                  <span className="text-[10px] text-[#6e6a78]">{relativeTime(node.created_at)}</span>
+                  {node.importance != null && (
+                    <div className="w-12 h-1.5 rounded-full bg-[#2e2a38] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#d4a04a] to-[#e5b35a]"
+                        style={{ width: `${Math.round(node.importance * 100)}%` }}
+                      />
+                    </div>
                   )}
                 </div>
               </div>
-
-              {/* Content */}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-[#e0e0e0] truncate">
-                    {truncate(getNodeLabel(node.metadata), 60)}
-                  </span>
-                  <TypeBadge type={node.type} />
-                </div>
-                {/* Tags */}
-                {node.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-1">
-                    {node.tags.slice(0, 4).map((tag) => (
-                      <span
-                        key={tag}
-                        className="text-[10px] px-1.5 py-0 rounded bg-[#2a2a4a]/50 text-[#6b6b8a]"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                    {node.tags.length > 4 && (
-                      <span className="text-[10px] text-[#6b6b8a]">+{node.tags.length - 4}</span>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Right side: importance + time */}
-              <div className="flex flex-col items-end gap-1 flex-shrink-0">
-                <span className="text-[10px] text-[#6b6b8a]">{relativeTime(node.created_at)}</span>
-                {node.importance != null && (
-                  <div className="w-12 h-1.5 rounded-full bg-[#2a2a4a] overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[#5ae85a]"
-                      style={{ width: `${Math.round(node.importance * 100)}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
 
         {/* Empty state */}
         {!loading && nodes.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-16 text-[#6b6b8a]">
+          <div className="flex flex-col items-center justify-center py-16 text-[#6e6a78]">
             <Search className="h-8 w-8 mb-3 opacity-50" />
             <p className="text-sm">No nodes found</p>
             <p className="text-xs mt-1">Try adjusting your search or filters</p>
@@ -376,7 +381,7 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
               size="sm"
               onClick={loadMore}
               disabled={loading}
-              className="text-[#9b9bbb] text-xs"
+              className="text-[#9d99a8] text-xs"
             >
               {loading ? (
                 <Loader2 className="h-3 w-3 animate-spin mr-1" />
@@ -385,21 +390,14 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
             </Button>
           </div>
         )}
-
-        {/* Loading indicator for initial load */}
-        {loading && nodes.length === 0 && (
-          <div className="flex justify-center py-16">
-            <Loader2 className="h-6 w-6 animate-spin text-[#6b6b8a]" />
-          </div>
-        )}
       </ScrollArea>
 
       {/* Bulk Tag Dialog */}
       <Dialog open={showTagDialog} onOpenChange={setShowTagDialog}>
-        <DialogContent className="bg-[#1a1a2e] border-[#2a2a4a] text-[#e0e0e0]">
+        <DialogContent className="bg-[#1a1822] border-[#2e2a38] text-[#ece9f1]">
           <DialogHeader>
             <DialogTitle>Add tags</DialogTitle>
-            <DialogDescription className="text-[#6b6b8a]">
+            <DialogDescription className="text-[#6e6a78]">
               Add tags to {selectedIds.size} selected node{selectedIds.size !== 1 ? "s" : ""}. Separate multiple tags with commas.
             </DialogDescription>
           </DialogHeader>
@@ -407,13 +405,13 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
             placeholder="tag1, tag2, ..."
             value={bulkTagInput}
             onChange={(e) => setBulkTagInput(e.target.value)}
-            className="bg-[#0f0f1a] border-[#2a2a4a]"
+            className="bg-[#100f14] border-[#2e2a38]"
             onKeyDown={(e) => {
               if (e.key === "Enter") handleBulkTag();
             }}
           />
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setShowTagDialog(false)} className="text-[#9b9bbb]">
+            <Button variant="ghost" onClick={() => setShowTagDialog(false)} className="text-[#9d99a8]">
               Cancel
             </Button>
             <Button onClick={handleBulkTag} disabled={bulkLoading || !bulkTagInput.trim()}>
@@ -426,15 +424,15 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
 
       {/* Bulk Delete Dialog */}
       <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <DialogContent className="bg-[#1a1a2e] border-[#2a2a4a] text-[#e0e0e0]">
+        <DialogContent className="bg-[#1a1822] border-[#2e2a38] text-[#ece9f1]">
           <DialogHeader>
             <DialogTitle>Delete nodes</DialogTitle>
-            <DialogDescription className="text-[#6b6b8a]">
+            <DialogDescription className="text-[#6e6a78]">
               Are you sure you want to delete {selectedIds.size} node{selectedIds.size !== 1 ? "s" : ""}? This action cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setShowDeleteDialog(false)} className="text-[#9b9bbb]">
+            <Button variant="ghost" onClick={() => setShowDeleteDialog(false)} className="text-[#9d99a8]">
               Cancel
             </Button>
             <Button variant="destructive" onClick={handleBulkDelete} disabled={bulkLoading}>

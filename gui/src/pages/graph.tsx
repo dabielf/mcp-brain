@@ -46,12 +46,14 @@ export function GraphView() {
     <div className="flex h-full">
       <div className="flex-1 flex flex-col min-w-0">
         {/* Toolbar */}
-        <div className="flex items-center gap-3 px-4 py-2 border-b border-[#2a2a4a] bg-[#1a1a2e]/50">
-          <h2 className="text-sm font-semibold text-white mr-2">Graph</h2>
+        <div className="flex items-center gap-3 px-4 py-2 border-b border-[#2e2a38] bg-[#1a1822]">
+          <h2 className="text-sm font-semibold text-[#ece9f1] mr-2 font-[family-name:var(--font-heading)]">
+            Graph
+          </h2>
 
           {/* Depth controls */}
           <div className="flex items-center gap-1">
-            <span className="text-[11px] text-[#6b6b8a] mr-1">Depth</span>
+            <span className="text-[11px] text-[#6e6a78] mr-1">Depth</span>
             {[1, 2, 3].map((d) => (
               <Button
                 key={d}
@@ -59,8 +61,8 @@ export function GraphView() {
                 size="sm"
                 className={`h-6 w-6 p-0 text-xs ${
                   depth === d
-                    ? "bg-[#2a2a4a] text-white"
-                    : "text-[#6b6b8a] hover:text-white hover:bg-[#2a2a4a]/50"
+                    ? "bg-[#231f2b] text-white"
+                    : "text-[#6e6a78] hover:text-white hover:bg-[#231f2b]/50"
                 }`}
                 onClick={() => setDepth(d)}
               >
@@ -74,7 +76,7 @@ export function GraphView() {
           <Button
             variant="ghost"
             size="sm"
-            className="text-xs text-[#6b6b8a] hover:text-white"
+            className="text-xs text-[#9d99a8] hover:text-[#ece9f1]"
             onClick={() => navigate("/graph")}
           >
             New search
@@ -93,7 +95,7 @@ export function GraphView() {
               onNodeDoubleClick={handleNodeDoubleClick}
             />
             {/* Double-click hint */}
-            <div className="absolute bottom-3 left-3 text-[10px] text-[#6b6b8a] bg-[#1a1a2e]/80 px-2 py-1 rounded">
+            <div className="absolute bottom-3 left-3 text-[10px] text-[#6e6a78] bg-[#1a1822]/80 px-2 py-1 rounded">
               Click to refocus, use controls to zoom/pan
             </div>
           </div>
@@ -102,7 +104,7 @@ export function GraphView() {
 
       {/* Detail panel */}
       {detailId && (
-        <div className="w-96 flex-shrink-0 border-l border-[#2a2a4a] flex flex-col">
+        <div className="w-96 flex-shrink-0 border-l border-[#2e2a38] flex flex-col">
           <NodeDetail
             key={detailId}
             nodeId={detailId}
@@ -146,8 +148,10 @@ function SearchPrompt({ onSelect }: { onSelect: (id: string) => void }) {
     <div className="flex flex-col items-center justify-center h-full px-4">
       <div className="w-full max-w-md space-y-4">
         <div className="text-center space-y-2">
-          <h2 className="text-lg font-semibold text-white">Graph Explorer</h2>
-          <p className="text-sm text-[#6b6b8a]">
+          <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">
+            Graph Explorer
+          </h2>
+          <p className="text-sm text-[#6e6a78]">
             Search for a node to explore its connections
           </p>
         </div>
@@ -159,12 +163,12 @@ function SearchPrompt({ onSelect }: { onSelect: (id: string) => void }) {
             onKeyDown={handleKeyDown}
             placeholder="Search nodes..."
             autoFocus
-            className="bg-[#1a1a2e] border-[#2a2a4a] text-[#e0e0e0] placeholder:text-[#6b6b8a]"
+            className="bg-[#1a1822] border-[#2e2a38] text-[#ece9f1] placeholder:text-[#6e6a78] focus:border-[#d4a04a]"
           />
           <Button
             onClick={doSearch}
             disabled={loading || !query.trim()}
-            className="bg-[#2a2a4a] hover:bg-[#3a3a5a] text-white"
+            className="bg-[#1a1822] hover:bg-[#231f2b] border border-[#2e2a38] text-[#ece9f1]"
           >
             {loading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -175,19 +179,19 @@ function SearchPrompt({ onSelect }: { onSelect: (id: string) => void }) {
         </div>
 
         {results.length > 0 && (
-          <div className="space-y-1 max-h-80 overflow-y-auto rounded-md border border-[#2a2a4a] bg-[#1a1a2e] p-1">
+          <div className="space-y-1 max-h-80 overflow-y-auto rounded-md border border-[#2e2a38] bg-[#1a1822] p-1">
             {results.map((node) => (
               <button
                 key={node.id}
                 onClick={() => onSelect(node.id)}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded hover:bg-[#2a2a4a]/50 transition-colors text-left"
+                className="w-full flex items-center gap-2 px-3 py-2 rounded hover:bg-[#231f2b] transition-colors text-left"
               >
                 <TypeBadge type={node.type} />
-                <span className="text-sm text-[#e0e0e0] truncate flex-1">
+                <span className="text-sm text-[#ece9f1] truncate flex-1">
                   {getNodeLabel(node.metadata)}
                 </span>
                 {node.importance != null && (
-                  <span className="text-[10px] text-[#6b6b8a] font-mono flex-shrink-0">
+                  <span className="text-[10px] text-[#6e6a78] font-[family-name:var(--font-mono)] flex-shrink-0">
                     {Math.round(node.importance * 100)}%
                   </span>
                 )}
@@ -197,7 +201,7 @@ function SearchPrompt({ onSelect }: { onSelect: (id: string) => void }) {
         )}
 
         {searched && !loading && results.length === 0 && (
-          <p className="text-center text-sm text-[#6b6b8a]">No results found</p>
+          <p className="text-center text-sm text-[#6e6a78]">No results found</p>
         )}
       </div>
     </div>

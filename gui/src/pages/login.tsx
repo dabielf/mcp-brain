@@ -25,18 +25,45 @@ export function Login() {
   }
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-[#0f0f1a]">
-      <form onSubmit={handleSubmit} className="w-80 space-y-4">
-        <h1 className="text-xl font-semibold text-white text-center">OpenBrain</h1>
+    <div
+      className="flex items-center justify-center min-h-screen bg-[#100f14]"
+      style={{
+        backgroundImage:
+          "radial-gradient(ellipse 60% 50% at 50% 50%, rgba(212,160,74,0.08) 0%, transparent 70%)",
+      }}
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="w-80 space-y-5 animate-fadeInUp"
+      >
+        {/* Brand */}
+        <div className="text-center space-y-1 mb-6">
+          <h1 className="font-[family-name:var(--font-heading)] text-3xl font-semibold text-[#ece9f1] tracking-tight">
+            Open<span className="text-[#d4a04a]">Brain</span>
+          </h1>
+          <p className="text-sm text-[#9d99a8]">Your second brain</p>
+        </div>
+
+        {/* Input */}
         <Input
           type="password"
           placeholder="API Key"
           value={key}
           onChange={(e) => setKey(e.target.value)}
-          className="bg-[#1a1a2e] border-[#2a2a4a] text-white"
+          className="bg-[#1a1822] border-[#2e2a38] text-[#ece9f1] placeholder:text-[#6e6a78] focus-visible:ring-[#d4a04a] focus-visible:border-[#d4a04a]"
         />
-        {error && <p className="text-red-400 text-sm">{error}</p>}
-        <Button type="submit" className="w-full" disabled={loading || !key}>
+
+        {/* Error */}
+        {error && (
+          <p className="text-sm text-[#ef4444]">{error}</p>
+        )}
+
+        {/* Submit */}
+        <Button
+          type="submit"
+          className="w-full bg-[#d4a04a] text-[#100f14] font-semibold hover:bg-[#e5b35a] transition-colors disabled:opacity-50 border-0"
+          disabled={loading || !key}
+        >
           {loading ? "..." : "Login"}
         </Button>
       </form>
