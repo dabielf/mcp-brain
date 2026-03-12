@@ -22,6 +22,7 @@ export async function createNode(
   created: boolean;
   tags: string[];
   links: string[];
+  near_match?: { id: string; metadata: Record<string, unknown> };
 }> {
   const t0 = Date.now();
   const [typeRow] = await db
@@ -75,6 +76,7 @@ export async function createNode(
     created: result.created,
     tags: resolvedTags,
     links: [],
+    ...(result.near_match ? { near_match: result.near_match } : {}),
   };
 }
 

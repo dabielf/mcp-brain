@@ -76,7 +76,7 @@ export function createMcpBrainServer(env: Env) {
   server.registerTool(
     "create_node",
     {
-      description: "Save something to the user's brain. Available core types: action, goal, thought, person, resource, project. Use list_types to see all types including custom ones. Auto-deduplicates, resolves tags, and auto-links to related nodes. Always share what was created (new vs deduped) so the user knows.",
+      description: "Save something to the user's brain. Available core types: action, goal, thought, person, resource, project. Use list_types to see all types including custom ones. Auto-deduplicates, resolves tags, and auto-links to related nodes. Always share what was created (new vs deduped) so the user knows. For person nodes: include distinguishing context (role, relationship, how you met) — not just the name. If the response includes near_match, a similar person already exists and you should ask the user if it's the same person before proceeding.",
       inputSchema: {
         type: z.string().min(1).describe("Node type (must exist — use list_types to check, create_type to add)"),
         metadata: z.record(z.string(), z.unknown()).describe("Node data — must include the type's primary field (e.g. content, name, title)"),
