@@ -90,10 +90,13 @@ export async function resolveNode(
   schema: Record<string, unknown>,
   db: Database,
   env: Env
-): Promise<{ id: string; type: string; metadata: Record<string, unknown>; created: boolean }> {
+): Promise<{ id: string; type: string; metadata: Record<string, unknown>; created: boolean; near_match?: { id: string; metadata: Record<string, unknown> } }> {
   const primaryField = getPrimaryField(schema);
+  const isPersonType = proposed.type === "person";
 
   // Tier 1: exact match on primary field within type
+  let tier1Candidate: { id: string; metadata: Record<string, unknown> } | null = null;
+
   if (primaryField && proposed.metadata[primaryField]) {
     const normalized = String(proposed.metadata[primaryField]).toLowerCase().trim();
     const existing = await db
@@ -109,11 +112,16 @@ export async function resolveNode(
       .limit(1);
 
     if (existing[0]) {
-      const merged = { ...existing[0].metadata as Record<string, unknown>, ...proposed.metadata };
-      if (Object.keys(proposed.metadata).length > 0) {
-        await db.update(nodes).set({ metadata: merged }).where(eq(nodes.id, existing[0].id));
+      if (isPersonType) {
+        // Don't auto-merge persons — collect as candidate for LLM
+        tier1Candidate = { id: existing[0].id, metadata: existing[0].metadata as Record<string, unknown> };
+      } else {
+        const merged = { ...existing[0].metadata as Record<string, unknown>, ...proposed.metadata };
+        if (Object.keys(proposed.metadata).length > 0) {
+          await db.update(nodes).set({ metadata: merged }).where(eq(nodes.id, existing[0].id));
+        }
+        return { id: existing[0].id, type: proposed.type, metadata: merged, created: false };
       }
-      return { id: existing[0].id, type: proposed.type, metadata: merged, created: false };
     }
   }
 
