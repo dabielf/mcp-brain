@@ -80,10 +80,8 @@ const oauthProvider = new OAuthProvider({
         return Response.redirect(redirectTo, 302);
       }
 
-      // Serve static assets (SPA fallback)
-      const assetResponse = await env.ASSETS.fetch(request);
-      if (assetResponse.status !== 404) return assetResponse;
-      return env.ASSETS.fetch(new Request(new URL("/index.html", request.url), request));
+      // Serve static assets (SPA fallback handled by not_found_handling config)
+      return env.ASSETS.fetch(request);
     },
   },
   authorizeEndpoint: "/authorize",
