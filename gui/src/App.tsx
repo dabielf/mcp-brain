@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from "@/components/ui/sonner";
 import { Sidebar } from "@/components/sidebar";
+import { CommandPalette } from "@/components/command-palette";
 import { Login } from "@/pages/login";
 import { Explorer } from "@/pages/explorer";
 import { GraphView } from "@/pages/graph";
@@ -40,6 +41,7 @@ function AuthenticatedLayout() {
           <Route path="/settings" element={<Settings />} />
         </Routes>
       </main>
+      <CommandPalette />
     </div>
   );
 }
