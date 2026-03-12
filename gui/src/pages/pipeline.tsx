@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, type Stats, type PipelineRun, type ForgottenNode } from "@/lib/api";
+import { useQuery } from "@/lib/store";
 import { TYPE_COLORS, getNodeLabel, relativeTime } from "@/lib/constants";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -20,24 +21,58 @@ import {
   Loader2,
 } from "lucide-react";
 
+// ── Animated Number ───────────────────────────────────────────────────────
+
+function AnimatedNumber({ value }: { value: number }) {
+  const [n, setN] = useState(0);
+  const prev = useRef(0);
+
+  useEffect(() => {
+    const from = prev.current;
+    const diff = value - from;
+    if (!diff) { setN(value); return; }
+    const dur = 600;
+    const t0 = performance.now();
+    let raf: number;
+    const tick = (now: number) => {
+      const p = Math.min((now - t0) / dur, 1);
+      setN(Math.round(from + diff * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) raf = requestAnimationFrame(tick);
+      else prev.current = value;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+
+  return <>{n.toLocaleString()}</>;
+}
+
 // ── Stat Card ──────────────────────────────────────────────────────────────
 
 interface StatCardProps {
   label: string;
   value: number;
   icon: React.ReactNode;
+  color?: string;
 }
 
-function StatCard({ label, value, icon }: StatCardProps) {
+function StatCard({ label, value, icon, color = "#6e6a78" }: StatCardProps) {
   return (
-    <Card className="bg-[#1a1822] border-[#2e2a38]">
+    <Card className="bg-[#1a1822] border-[#2e2a38]/60 overflow-hidden relative group hover:border-[#2e2a38] transition-colors">
+      {/* Subtle colored glow at top */}
+      <div className="absolute top-0 left-0 right-0 h-px" style={{ background: `linear-gradient(90deg, transparent, ${color}40, transparent)` }} />
       <CardContent className="p-5 flex items-center gap-4">
-        <div className="text-[#6e6a78]">{icon}</div>
+        <div
+          className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
+          style={{ backgroundColor: `${color}15`, color, boxShadow: `inset 0 0 0 1px ${color}25` }}
+        >
+          {icon}
+        </div>
         <div>
-          <p className="text-2xl font-bold text-[#ece9f1] tabular-nums font-[family-name:var(--font-mono)]">
-            {value.toLocaleString()}
+          <p className="text-3xl font-bold text-[#ece9f1] tabular-nums font-[family-name:var(--font-heading)] tracking-tight">
+            <AnimatedNumber value={value} />
           </p>
-          <p className="text-xs text-[#6e6a78] mt-0.5">{label}</p>
+          <p className="text-[11px] text-[#6e6a78] mt-0.5 uppercase tracking-wider font-medium">{label}</p>
         </div>
       </CardContent>
     </Card>
@@ -53,15 +88,15 @@ function TypeBreakdown({ nodesByType }: { nodesByType: Record<string, number> })
   if (sorted.length === 0) return null;
 
   return (
-    <Card className="bg-[#1a1822] border-[#2e2a38]">
+    <Card className="bg-[#1a1822] border-[#2e2a38]/60">
       <CardHeader className="pb-2">
-        <CardTitle className="text-sm font-semibold text-[#ece9f1] flex items-center gap-2">
-          <Layers className="h-4 w-4 text-[#6e6a78]" />
+        <CardTitle className="text-sm font-bold text-[#ece9f1] flex items-center gap-2 tracking-tight">
+          <Layers className="h-4 w-4 text-[#b8a9e0]" />
           Type Breakdown
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        {sorted.map(([type, count]) => {
+        {sorted.map(([type, count], idx) => {
           const color = TYPE_COLORS[type] || "#6e6a78";
           const pct = total > 0 ? (count / total) * 100 : 0;
           return (
@@ -74,10 +109,10 @@ function TypeBreakdown({ nodesByType }: { nodesByType: Record<string, number> })
                   {count.toLocaleString()}
                 </span>
               </div>
-              <div className="h-1.5 rounded-full bg-[#2e2a38] overflow-hidden">
+              <div className="h-2 rounded-full bg-[#2e2a38]/60 overflow-hidden">
                 <div
-                  className="h-full rounded-full transition-all duration-500"
-                  style={{ width: `${pct}%`, backgroundColor: color }}
+                  className="h-full rounded-full animate-[barGrow_0.5s_ease-out_both] origin-left"
+                  style={{ width: `${pct}%`, backgroundColor: color, animationDelay: `${idx * 60}ms`, boxShadow: `0 0 8px ${color}30` }}
                 />
               </div>
             </div>
@@ -178,45 +213,23 @@ function ForgottenRow({ node, onClick }: { node: ForgottenNode; onClick: () => v
 
 export function Pipeline() {
   const navigate = useNavigate();
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [runs, setRuns] = useState<PipelineRun[]>([]);
-  const [forgotten, setForgotten] = useState<ForgottenNode[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: stats } = useQuery<Stats>("stats", () => api.stats());
+  const { data: runs } = useQuery<PipelineRun[]>("pipeline:history", () =>
+    api.pipeline.history().then((r) => r.runs)
+  );
+  const { data: forgotten } = useQuery<ForgottenNode[]>("forgotten", () =>
+    api.forgotten(10).then((r) => r.results)
+  );
   const [triggering, setTriggering] = useState(false);
   const [triggered, setTriggered] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [statsRes, historyRes, forgottenRes] = await Promise.all([
-        api.stats(),
-        api.pipeline.history(),
-        api.forgotten(10),
-      ]);
-      setStats(statsRes);
-      setRuns(historyRes.runs);
-      setForgotten(forgottenRes.results);
-    } catch {
-      // handled by api interceptor
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   async function handleTrigger() {
     setTriggering(true);
     try {
       await api.pipeline.trigger();
       setTriggered(true);
-      // Reload history after a short delay to pick up the new run
-      setTimeout(() => {
-        setTriggered(false);
-        load();
-      }, 2000);
+      setTimeout(() => setTriggered(false), 2000);
+      // mutate() auto-invalidates stats, pipeline history, and forgotten
     } catch {
       // handled by api interceptor
     } finally {
@@ -224,52 +237,23 @@ export function Pipeline() {
     }
   }
 
-  if (loading) {
-    return (
-      <div className="p-6 flex flex-col h-full overflow-auto space-y-6">
-        {/* Header skeleton */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">
-              Pipeline
-            </h2>
-            <p className="text-xs text-[#6e6a78] mt-0.5">
-              Consolidation engine — scores importance, generates insights, enriches anchors
-            </p>
-          </div>
-        </div>
-        {/* Stat skeletons */}
-        <div className="grid grid-cols-3 gap-3 stagger-children">
-          <StatSkeleton />
-          <StatSkeleton />
-          <StatSkeleton />
-        </div>
-        {/* Card skeletons */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pb-4 stagger-children">
-          <CardSkeleton />
-          <CardSkeleton />
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="p-6 flex flex-col h-full overflow-auto space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">
-            Pipeline
+          <h2 className="text-xl font-bold text-[#ece9f1] font-[family-name:var(--font-heading)] tracking-tight">
+            Dashboard
           </h2>
-          <p className="text-xs text-[#6e6a78] mt-0.5">
-            Consolidation engine — scores importance, generates insights, enriches anchors
+          <p className="text-xs text-[#6e6a78] mt-1">
+            Automatic maintenance & insights
           </p>
         </div>
         <Button
           size="sm"
           onClick={handleTrigger}
           disabled={triggering || triggered}
-          className="gap-2 bg-[#d4a04a] hover:bg-[#e5b35a] text-[#100f14] font-medium border-0"
+          className="gap-2 bg-[#d4a04a] hover:bg-[#e5b35a] text-[#100f14] font-semibold border-0 shadow-[0_2px_12px_rgba(212,160,74,0.25)] hover:shadow-[0_4px_20px_rgba(212,160,74,0.35)] transition-all"
         >
           {triggering ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -283,43 +267,47 @@ export function Pipeline() {
       </div>
 
       {/* Stats row */}
-      {stats && (
-        <div className="grid grid-cols-3 gap-3 stagger-children">
-          <StatCard
-            label="Total nodes"
-            value={stats.total_nodes}
-            icon={<Network className="h-5 w-5" />}
-          />
-          <StatCard
-            label="Total links"
-            value={stats.total_links}
-            icon={<Link2 className="h-5 w-5" />}
-          />
-          <StatCard
-            label="Total tags"
-            value={stats.total_tags}
-            icon={<Tag className="h-5 w-5" />}
-          />
-        </div>
-      )}
+      <div className="grid grid-cols-3 gap-3 stagger-children">
+        {stats ? (
+          <>
+            <StatCard label="Total nodes" value={stats.total_nodes} icon={<Network className="h-5 w-5" />} color="#5ac8e8" />
+            <StatCard label="Total links" value={stats.total_links} icon={<Link2 className="h-5 w-5" />} color="#d4a04a" />
+            <StatCard label="Total tags" value={stats.total_tags} icon={<Tag className="h-5 w-5" />} color="#4ade80" />
+          </>
+        ) : (
+          <>
+            <StatSkeleton />
+            <StatSkeleton />
+            <StatSkeleton />
+          </>
+        )}
+      </div>
 
       {/* Bottom grid: type breakdown + history + forgotten */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pb-4">
         {/* Type Breakdown */}
-        {stats && (
+        {stats ? (
           <TypeBreakdown nodesByType={stats.nodes_by_type} />
+        ) : (
+          <CardSkeleton />
         )}
 
         {/* Consolidation History */}
-        <Card className="bg-[#1a1822] border-[#2e2a38] lg:col-span-1">
+        <Card className="bg-[#1a1822] border-[#2e2a38]/60 lg:col-span-1">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold text-[#ece9f1] flex items-center gap-2">
-              <Brain className="h-4 w-4 text-[#6e6a78]" />
+            <CardTitle className="text-sm font-bold text-[#ece9f1] flex items-center gap-2 tracking-tight">
+              <Brain className="h-4 w-4 text-[#d4a04a]" />
               Recent Runs
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {runs.length === 0 ? (
+            {runs === null ? (
+              <div className="space-y-3">
+                <div className="skeleton h-4 w-full" />
+                <div className="skeleton h-4 w-3/4" />
+                <div className="skeleton h-4 w-5/6" />
+              </div>
+            ) : runs.length === 0 ? (
               <p className="text-xs text-[#6e6a78]">No pipeline history yet.</p>
             ) : (
               <div className="stagger-children">
@@ -332,16 +320,21 @@ export function Pipeline() {
         </Card>
 
         {/* Forgotten Nodes */}
-        <Card className="bg-[#1a1822] border-[#2e2a38] lg:col-span-1">
+        <Card className="bg-[#1a1822] border-[#2e2a38]/60 lg:col-span-1">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold text-[#ece9f1] flex items-center gap-2">
-              <Eye className="h-4 w-4 text-[#6e6a78]" />
+            <CardTitle className="text-sm font-bold text-[#ece9f1] flex items-center gap-2 tracking-tight">
+              <Eye className="h-4 w-4 text-[#f05888]" />
               Forgotten Nodes
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {forgotten.length === 0 ? (
-              <p className="text-xs text-[#6e6a78]">No neglected nodes found.</p>
+            {forgotten === null ? (
+              <div className="space-y-3">
+                <div className="skeleton h-4 w-full" />
+                <div className="skeleton h-4 w-2/3" />
+              </div>
+            ) : forgotten.length === 0 ? (
+              <p className="text-xs text-[#6e6a78]">Everything's getting attention — no forgotten memories.</p>
             ) : (
               <div className="stagger-children">
                 {forgotten.map((node) => (

@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { api, type Node } from "@/lib/api";
 import { getNodeLabel } from "@/lib/constants";
@@ -7,24 +7,54 @@ import { BrainGraph } from "@/components/brain-graph";
 import { NodeDetail } from "@/components/node-detail";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Search, Loader2 } from "lucide-react";
+import { Search, Loader2, ArrowLeft } from "lucide-react";
 
 export function GraphView() {
   const { nodeId } = useParams<{ nodeId?: string }>();
   const navigate = useNavigate();
   const [depth, setDepth] = useState(2);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [history, setHistory] = useState<string[]>([]);
 
-  const handleNodeClick = useCallback(
-    (id: string) => {
-      navigate(`/graph/${id}`);
-    },
-    [navigate]
-  );
+  // Auto-load: pick the most important node when no nodeId in URL
+  const [autoLoading, setAutoLoading] = useState(!nodeId);
+  useEffect(() => {
+    if (nodeId) return;
+    let cancelled = false;
+    api.nodes.search({ sort: "newest", limit: "1" }).then(({ results }) => {
+      if (cancelled || results.length === 0) {
+        setAutoLoading(false);
+        return;
+      }
+      navigate(`/graph/${results[0].id}`, { replace: true });
+    }).catch(() => setAutoLoading(false));
+    return () => { cancelled = true; };
+  }, [nodeId, navigate]);
 
-  const handleNodeDoubleClick = useCallback((id: string) => {
+  // Click = select (open detail panel)
+  const handleNodeClick = useCallback((id: string) => {
     setDetailId(id);
   }, []);
+
+  // Double-click = refocus graph on that node
+  const handleNodeDoubleClick = useCallback((id: string) => {
+    if (id === nodeId) return;
+    if (nodeId) setHistory((h) => [...h, nodeId]);
+    navigate(`/graph/${id}`);
+    setDetailId(null);
+  }, [nodeId, navigate]);
+
+  const handleBack = useCallback(() => {
+    setHistory((prev) => {
+      const next = [...prev];
+      const backId = next.pop();
+      if (backId) {
+        navigate(`/graph/${backId}`);
+        setDetailId(null);
+      }
+      return next;
+    });
+  }, [navigate]);
 
   const handleDetailClose = useCallback(() => {
     setDetailId(null);
@@ -32,14 +62,22 @@ export function GraphView() {
 
   const handleDetailDeleted = useCallback(() => {
     setDetailId(null);
-    // Navigate to graph root if the deleted node was the focused one
-    if (detailId === nodeId) {
-      navigate("/graph");
-    }
+    if (detailId === nodeId) navigate("/graph");
   }, [detailId, nodeId, navigate]);
 
+  // Auto-loading state
+  if (autoLoading && !nodeId) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <Loader2 className="h-5 w-5 animate-spin text-[#6e6a78]" />
+        <span className="ml-2 text-sm text-[#6e6a78]">Loading graph...</span>
+      </div>
+    );
+  }
+
+  // Fallback: search prompt if auto-load found nothing
   if (!nodeId) {
-    return <SearchPrompt onSelect={(id) => navigate(`/graph/${id}`)} />;
+    return <SearchPrompt onSelect={(id) => navigate(`/graph/${id}`, { replace: true })} />;
   }
 
   return (
@@ -47,6 +85,18 @@ export function GraphView() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Toolbar */}
         <div className="flex items-center gap-3 px-4 py-2 border-b border-[#2e2a38] bg-[#1a1822]">
+          {history.length > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-[#6e6a78] hover:text-[#ece9f1]"
+              onClick={handleBack}
+              title="Back"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </Button>
+          )}
+
           <h2 className="text-sm font-semibold text-[#ece9f1] mr-2 font-[family-name:var(--font-heading)]">
             Graph
           </h2>
@@ -76,14 +126,15 @@ export function GraphView() {
           <Button
             variant="ghost"
             size="sm"
-            className="text-xs text-[#9d99a8] hover:text-[#ece9f1]"
-            onClick={() => navigate("/graph")}
+            className="text-xs text-[#9d99a8] hover:text-[#ece9f1] gap-1.5"
+            onClick={() => { setHistory([]); navigate("/graph"); }}
           >
-            New search
+            <Search className="h-3 w-3" />
+            Search
           </Button>
         </div>
 
-        {/* Graph container — explicit height for React Flow */}
+        {/* Graph */}
         <div className="flex-1 relative">
           <div className="absolute inset-0">
             <BrainGraph
@@ -94,9 +145,8 @@ export function GraphView() {
               onNodeClick={handleNodeClick}
               onNodeDoubleClick={handleNodeDoubleClick}
             />
-            {/* Double-click hint */}
             <div className="absolute bottom-3 left-3 text-[10px] text-[#6e6a78] bg-[#1a1822]/80 px-2 py-1 rounded">
-              Click to refocus, use controls to zoom/pan
+              Click to inspect · Double-click to refocus
             </div>
           </div>
         </div>
@@ -104,7 +154,7 @@ export function GraphView() {
 
       {/* Detail panel */}
       {detailId && (
-        <div className="w-96 flex-shrink-0 border-l border-[#2e2a38] flex flex-col">
+        <div className="w-[28rem] flex-shrink-0 border-l border-[#2e2a38] flex flex-col animate-[slideInRight_0.2s_ease-out]">
           <NodeDetail
             key={detailId}
             nodeId={detailId}
@@ -137,18 +187,11 @@ function SearchPrompt({ onSelect }: { onSelect: (id: string) => void }) {
     }
   }, [query]);
 
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === "Enter") doSearch();
-    },
-    [doSearch]
-  );
-
   return (
     <div className="flex flex-col items-center justify-center h-full px-4">
       <div className="w-full max-w-md space-y-4">
         <div className="text-center space-y-2">
-          <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">
+          <h2 className="text-xl font-bold text-[#ece9f1] font-[family-name:var(--font-heading)] tracking-tight">
             Graph Explorer
           </h2>
           <p className="text-sm text-[#6e6a78]">
@@ -160,7 +203,7 @@ function SearchPrompt({ onSelect }: { onSelect: (id: string) => void }) {
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleKeyDown}
+            onKeyDown={(e) => { if (e.key === "Enter") doSearch(); }}
             placeholder="Search nodes..."
             autoFocus
             className="bg-[#1a1822] border-[#2e2a38] text-[#ece9f1] placeholder:text-[#6e6a78] focus:border-[#d4a04a]"
@@ -170,11 +213,7 @@ function SearchPrompt({ onSelect }: { onSelect: (id: string) => void }) {
             disabled={loading || !query.trim()}
             className="bg-[#1a1822] hover:bg-[#231f2b] border border-[#2e2a38] text-[#ece9f1]"
           >
-            {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Search className="h-4 w-4" />
-            )}
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
           </Button>
         </div>
 

@@ -71,7 +71,7 @@ export function Settings() {
 
   return (
     <div className="p-6 max-w-lg animate-fadeIn">
-      <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)] mb-6">
+      <h2 className="text-xl font-bold text-[#ece9f1] font-[family-name:var(--font-heading)] tracking-tight mb-6">
         Settings
       </h2>
 

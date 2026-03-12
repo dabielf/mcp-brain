@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { api, type Node } from "@/lib/api";
+import { useQuery, setQueryData } from "@/lib/store";
 import { getNodeLabel } from "@/lib/constants";
 import { NodeDetail } from "@/components/node-detail";
 import { CardGridSkeleton } from "@/components/skeleton";
@@ -30,7 +31,7 @@ function PersonCard({ node, onClick }: PersonCardProps) {
   return (
     <button
       onClick={onClick}
-      className="w-full text-left bg-[#1a1822] border border-[#2e2a38] rounded-xl p-4 hover:border-[#5ac8e830] hover:bg-[#231f2b] transition-colors focus:outline-none focus:ring-2 focus:ring-[#5ac8e8]/40"
+      className="w-full text-left bg-[#1a1822] border border-[#2e2a38] rounded-xl p-4 hover:border-[#5ac8e830] hover:bg-[#231f2b] hover:-translate-y-px hover:shadow-lg hover:shadow-black/20 active:translate-y-0 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#5ac8e8]/40"
     >
       <div className="flex items-center gap-3 mb-2">
         {/* Avatar circle */}
@@ -78,32 +79,16 @@ function PersonCard({ node, onClick }: PersonCardProps) {
 }
 
 export function People() {
-  const [nodes, setNodes] = useState<Node[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, loading } = useQuery<Node[]>("nodes:person", () =>
+    api.nodes.search({ type: "person", sort: "newest", limit: "50" }).then((r) => r.results)
+  );
+  const nodes = data ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
-      try {
-        const { results } = await api.nodes.search({
-          type: "person",
-          sort: "newest",
-          limit: "50",
-        });
-        setNodes(results);
-      } catch {
-        // handled by api interceptor
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
-  }, []);
-
   const handleDeleted = () => {
+    const id = selectedId;
     setSelectedId(null);
-    setNodes((prev) => prev.filter((n) => n.id !== selectedId));
+    if (id) setQueryData("nodes:person", nodes.filter((n) => n.id !== id));
   };
 
   return (
@@ -112,10 +97,10 @@ export function People() {
       <div className="flex-1 min-w-0 p-6 overflow-y-auto">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">People</h2>
+            <h2 className="text-xl font-bold text-[#ece9f1] font-[family-name:var(--font-heading)] tracking-tight">People</h2>
             {!loading && (
               <p className="text-[#6e6a78] text-sm mt-0.5">
-                {nodes.length} {nodes.length === 1 ? "person" : "people"}
+                <span className="text-[#5ac8e8] font-medium font-[family-name:var(--font-mono)]">{nodes.length}</span> {nodes.length === 1 ? "person" : "people"}
               </p>
             )}
           </div>
@@ -145,8 +130,9 @@ export function People() {
 
       {/* Detail panel */}
       {selectedId && (
-        <div className="w-80 flex-shrink-0 border-l border-[#2e2a38] overflow-y-auto">
+        <div className="w-[28rem] flex-shrink-0 border-l border-[#2e2a38] flex flex-col overflow-hidden animate-[slideInRight_0.2s_ease-out]">
           <NodeDetail
+            key={selectedId}
             nodeId={selectedId}
             onClose={() => setSelectedId(null)}
             onDeleted={handleDeleted}

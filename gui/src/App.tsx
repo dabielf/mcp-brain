@@ -10,6 +10,7 @@ import { Projects } from "@/pages/projects";
 import { People } from "@/pages/people";
 import { Resources } from "@/pages/resources";
 import { Pipeline } from "@/pages/pipeline";
+import { Insights } from "@/pages/insights";
 import { Settings } from "@/pages/settings";
 
 export default function App() {
@@ -28,15 +29,16 @@ function AuthenticatedLayout() {
   return (
     <div className="flex h-screen bg-[#100f14] text-[#ece9f1]">
       <Sidebar />
-      <main className="flex-1 overflow-auto">
+      <main className="flex-1 overflow-auto min-h-0">
         <Routes>
-          <Route path="/" element={<Navigate to="/explorer" replace />} />
+          <Route path="/" element={<Navigate to="/pipeline" replace />} />
           <Route path="/explorer" element={<Explorer />} />
           <Route path="/graph/:nodeId?" element={<GraphView />} />
           <Route path="/actions" element={<Actions />} />
           <Route path="/projects" element={<Projects />} />
           <Route path="/people" element={<People />} />
           <Route path="/resources" element={<Resources />} />
+          <Route path="/insights" element={<Insights />} />
           <Route path="/pipeline" element={<Pipeline />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>

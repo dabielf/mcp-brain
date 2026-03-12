@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { api, type Node } from "@/lib/api";
 import { TYPE_COLORS, getNodeLabel, relativeTime, truncate } from "@/lib/constants";
 import { TypeBadge } from "@/components/type-badge";
 import { NodeListSkeleton } from "@/components/skeleton";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
+// ScrollArea replaced with plain div for IntersectionObserver compat
 import {
   Dialog,
   DialogContent,
@@ -36,6 +36,7 @@ interface NodeListProps {
 export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
   const [nodes, setNodes] = useState<Node[]>([]);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [typeFilters, setTypeFilters] = useState<Set<string>>(new Set());
   const [sort, setSort] = useState<SortOption>("newest");
   const [offset, setOffset] = useState(0);
@@ -46,8 +47,13 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
   const [showTagDialog, setShowTagDialog] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [bulkLoading, setBulkLoading] = useState(false);
-  const debounceRef = useRef<ReturnType<typeof setTimeout>>(null);
   const [tagFilter, setTagFilter] = useState<string[]>(initialTags ?? []);
+
+  // Debounce: query updates immediately (for input display), debouncedQuery after 300ms
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   const fetchNodes = useCallback(
     async (newOffset: number, append = false) => {
@@ -57,12 +63,12 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
           limit: String(PAGE_SIZE),
           offset: String(newOffset),
         };
-        if (query.trim()) params.query = query.trim();
+        if (debouncedQuery.trim()) params.query = debouncedQuery.trim();
         if (typeFilters.size > 0) params.type = Array.from(typeFilters).join(",");
         if (tagFilter.length > 0) params.tags = tagFilter.join(",");
 
         if (sort === "newest") params.sort = "newest";
-        else if (sort === "relevance" && query.trim()) params.sort = "relevance";
+        else if (sort === "relevance" && debouncedQuery.trim()) params.sort = "relevance";
         else if (sort === "importance") params.sort = "importance";
 
         const { results } = await api.nodes.search(params);
@@ -78,7 +84,7 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
         setLoading(false);
       }
     },
-    [query, typeFilters, sort, tagFilter]
+    [debouncedQuery, typeFilters, sort, tagFilter]
   );
 
   // Reset and fetch when filters change
@@ -87,15 +93,6 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
     setSelectedIds(new Set());
     fetchNodes(0);
   }, [fetchNodes]);
-
-  // Debounce search input
-  const handleQueryChange = (value: string) => {
-    setQuery(value);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      // fetchNodes will be triggered by the useEffect above when query changes
-    }, 300);
-  };
 
   const toggleType = (type: string) => {
     setTypeFilters((prev) => {
@@ -116,11 +113,37 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
     });
   };
 
-  const loadMore = () => {
-    const newOffset = offset + PAGE_SIZE;
-    setOffset(newOffset);
-    fetchNodes(newOffset, true);
-  };
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const loadingRef = useRef(false);
+  const hasMoreRef = useRef(true);
+  const offsetRef = useRef(0);
+
+  // Keep refs in sync for the scroll handler
+  useEffect(() => { loadingRef.current = loading; }, [loading]);
+  useEffect(() => { hasMoreRef.current = hasMore; }, [hasMore]);
+  useEffect(() => { offsetRef.current = offset; }, [offset]);
+
+  // Infinite scroll via scroll listener
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const check = () => {
+      if (loadingRef.current || !hasMoreRef.current) return;
+      const { scrollTop, scrollHeight, clientHeight } = el;
+      if (scrollHeight - scrollTop - clientHeight < 300) {
+        loadingRef.current = true;
+        const next = offsetRef.current + PAGE_SIZE;
+        setOffset(next);
+        fetchNodes(next, true);
+      }
+    };
+
+    el.addEventListener("scroll", check, { passive: true });
+    // Also check after render in case content doesn't fill the container
+    check();
+    return () => el.removeEventListener("scroll", check);
+  }, [fetchNodes, hasMore, nodes.length]);
 
   const handleBulkTag = async () => {
     if (!bulkTagInput.trim()) return;
@@ -163,7 +186,7 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
   };
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full min-h-0">
       {/* Search */}
       <div className="p-4 space-y-3 border-b border-[#2e2a38]">
         <div className="relative">
@@ -171,7 +194,7 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
           <Input
             placeholder="Search nodes..."
             value={query}
-            onChange={(e) => handleQueryChange(e.target.value)}
+            onChange={(e) => setQuery(e.target.value)}
             className="pl-9 bg-[#100f14] border-[#2e2a38] text-[#ece9f1] placeholder:text-[#6e6a78]"
           />
         </div>
@@ -288,7 +311,7 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
       )}
 
       {/* Node list */}
-      <ScrollArea className="flex-1">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0">
         {loading && nodes.length === 0 ? (
           <NodeListSkeleton />
         ) : (
@@ -373,24 +396,13 @@ export function NodeList({ selectedId, onSelect, initialTags }: NodeListProps) {
           </div>
         )}
 
-        {/* Load more */}
-        {hasMore && nodes.length > 0 && (
+        {/* Loading indicator for infinite scroll */}
+        {loading && nodes.length > 0 && (
           <div className="p-4 flex justify-center">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={loadMore}
-              disabled={loading}
-              className="text-[#9d99a8] text-xs"
-            >
-              {loading ? (
-                <Loader2 className="h-3 w-3 animate-spin mr-1" />
-              ) : null}
-              Load more
-            </Button>
+            <Loader2 className="h-4 w-4 animate-spin text-[#6e6a78]" />
           </div>
         )}
-      </ScrollArea>
+      </div>
 
       {/* Bulk Tag Dialog */}
       <Dialog open={showTagDialog} onOpenChange={setShowTagDialog}>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, type NodeDetail as NodeDetailType, type Connection } from "@/lib/api";
 import { TYPE_COLORS, getNodeLabel, relativeTime } from "@/lib/constants";
@@ -16,45 +16,50 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { X, Trash2, Network, Loader2, Check, Plus } from "lucide-react";
+import { X, Trash2, Network, Loader2, Check, Plus, Pencil, ChevronDown, ArrowLeft } from "lucide-react";
+
+const RELATED_LIMIT = 6;
 
 interface NodeDetailProps {
   nodeId: string;
   onClose: () => void;
   onDeleted: () => void;
+  onBack?: () => void;
+  onNavigate?: (id: string) => void;
 }
 
-export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
+export function NodeDetail({ nodeId, onClose, onDeleted, onBack, onNavigate }: NodeDetailProps) {
   const navigate = useNavigate();
   const [node, setNode] = useState<NodeDetailType | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingNode, setLoadingNode] = useState(true);
+  const [loadingConns, setLoadingConns] = useState(true);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [editingField, setEditingField] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
   const [addingTag, setAddingTag] = useState(false);
   const [newTag, setNewTag] = useState("");
+  const [showAllConns, setShowAllConns] = useState(false);
 
-  const fetchNode = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [detail, { connections: conns }] = await Promise.all([
-        api.nodes.get(nodeId),
-        api.graph.connections(nodeId),
-      ]);
-      setNode(detail);
-      setConnections(conns);
-    } catch {
-      // handled by api interceptor
-    } finally {
-      setLoading(false);
-    }
-  }, [nodeId]);
-
+  // Fetch node and connections independently — node shows instantly if cached
   useEffect(() => {
-    fetchNode();
-  }, [fetchNode]);
+    setLoadingNode(true);
+    setLoadingConns(true);
+    setNode(null);
+    setConnections([]);
+    setShowAllConns(false);
+
+    api.nodes.get(nodeId)
+      .then((detail) => setNode(detail))
+      .catch(() => {})
+      .finally(() => setLoadingNode(false));
+
+    api.graph.connections(nodeId)
+      .then(({ connections: conns }) => setConnections(conns))
+      .catch(() => {})
+      .finally(() => setLoadingConns(false));
+  }, [nodeId]);
 
   const handleFieldEdit = (key: string) => {
     if (!node) return;
@@ -134,7 +139,7 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
     }
   };
 
-  if (loading) {
+  if (loadingNode) {
     return <DetailSkeleton />;
   }
 
@@ -151,17 +156,30 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
   );
 
   return (
-    <div className="flex flex-col h-full animate-fadeIn">
+    <div className="flex flex-col h-full animate-fadeIn min-w-0 overflow-hidden">
       {/* Header */}
       <div className="flex items-start justify-between p-4 border-b border-[#2e2a38]">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 mb-1">
-            <TypeBadge type={node.type} />
-            <span className="text-[10px] text-[#6e6a78]">{relativeTime(node.created_at)}</span>
+        <div className="flex items-start gap-2 min-w-0 flex-1">
+          {onBack && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 text-[#6e6a78] hover:text-[#ece9f1] flex-shrink-0 mt-0.5"
+              onClick={onBack}
+              title="Back"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 mb-1">
+              <TypeBadge type={node.type} />
+              <span className="text-[10px] text-[#6e6a78]">{relativeTime(node.created_at)}</span>
+            </div>
+            <h3 className="text-sm font-semibold text-[#ece9f1] truncate tracking-tight">
+              {getNodeLabel(node.metadata)}
+            </h3>
           </div>
-          <h3 className="text-sm font-medium text-[#ece9f1] truncate">
-            {getNodeLabel(node.metadata)}
-          </h3>
         </div>
         <Button
           variant="ghost"
@@ -173,8 +191,8 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
         </Button>
       </div>
 
-      <ScrollArea className="flex-1">
-        <div className="p-4 space-y-4">
+      <ScrollArea className="flex-1 min-w-0">
+        <div className="p-4 space-y-4 min-w-0">
           {/* Info bar */}
           <div className="flex items-center gap-4 text-[10px] text-[#6e6a78]">
             <span>Views: {node.access_count}</span>
@@ -197,49 +215,67 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
 
           {/* Metadata fields */}
           <div>
-            <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-wider mb-2 font-[family-name:var(--font-mono)]">Metadata</h4>
+            <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-[0.12em] font-semibold mb-2 font-[family-name:var(--font-mono)]">Metadata</h4>
             <div className="space-y-1.5">
-              {metadataEntries.map(([key, value]) => (
-                <div key={key} className="group">
-                  {editingField === key ? (
-                    <div className="flex items-center gap-1">
-                      <span className="text-[11px] text-[#6e6a78] w-20 flex-shrink-0">{key}</span>
-                      <Input
-                        value={editValue}
-                        onChange={(e) => setEditValue(e.target.value)}
-                        onBlur={saveField}
-                        onKeyDown={handleFieldKeyDown}
-                        autoFocus
-                        className="h-7 text-xs bg-[#100f14] border-[#d4a04a] flex-1"
-                      />
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-[#4ade80]"
-                        onClick={saveField}
+              {metadataEntries.map(([key, value]) => {
+                const strValue = typeof value === "string"
+                  ? value
+                  : typeof value === "boolean"
+                    ? value ? "true" : "false"
+                    : JSON.stringify(value);
+                const isLong = strValue.length > 60;
+
+                return (
+                  <div key={key} className="group">
+                    {editingField === key ? (
+                      <div className="rounded px-1 py-0.5 -mx-1">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[11px] text-[#6e6a78]">{key}</span>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-5 w-5 text-[#4ade80]"
+                            onClick={saveField}
+                          >
+                            <Check className="h-3 w-3" />
+                          </Button>
+                        </div>
+                        <textarea
+                          value={editValue}
+                          onChange={(e) => setEditValue(e.target.value)}
+                          onBlur={saveField}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") setEditingField(null);
+                            // Enter saves only for short fields; Shift+Enter always inserts newline
+                            if (e.key === "Enter" && !e.shiftKey && !isLong) {
+                              e.preventDefault();
+                              saveField();
+                            }
+                          }}
+                          autoFocus
+                          rows={isLong ? Math.min(Math.ceil(editValue.length / 50), 8) : 1}
+                          className="w-full text-xs bg-[#100f14] border border-[#d4a04a] rounded-md px-2 py-1.5 text-[#ece9f1] resize-y focus:outline-none focus:ring-1 focus:ring-[#d4a04a]"
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        className="rounded px-1 py-0.5 -mx-1 cursor-pointer hover:bg-[#2e2a38]/50 transition-colors group/field"
+                        onClick={() => handleFieldEdit(key)}
                       >
-                        <Check className="h-3 w-3" />
-                      </Button>
-                    </div>
-                  ) : (
-                    <div
-                      className="flex items-start gap-2 rounded px-1 py-0.5 -mx-1 cursor-pointer hover:bg-[#2e2a38]/50 transition-colors"
-                      onClick={() => handleFieldEdit(key)}
-                    >
-                      <span className="text-[11px] text-[#6e6a78] w-20 flex-shrink-0 pt-px">
-                        {key}
-                      </span>
-                      <span className="text-xs text-[#ece9f1] break-all">
-                        {typeof value === "string"
-                          ? value
-                          : typeof value === "boolean"
-                            ? value ? "true" : "false"
-                            : JSON.stringify(value)}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              ))}
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] text-[#6e6a78]">
+                            {key}
+                          </span>
+                          <Pencil className="h-3 w-3 text-[#6e6a78] opacity-0 group-hover/field:opacity-100 transition-opacity flex-shrink-0" />
+                        </div>
+                        <p className="text-xs text-[#ece9f1] mt-0.5 whitespace-pre-wrap break-words" style={{ overflowWrap: "anywhere" }}>
+                          {strValue}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               {metadataEntries.length === 0 && (
                 <p className="text-xs text-[#6e6a78] italic">No metadata</p>
               )}
@@ -250,7 +286,7 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
 
           {/* Tags */}
           <div>
-            <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-wider mb-2 font-[family-name:var(--font-mono)]">Tags</h4>
+            <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-[0.12em] font-semibold mb-2 font-[family-name:var(--font-mono)]">Tags</h4>
             <div className="flex flex-wrap gap-1.5">
               {node.tags.map((tag) => (
                 <span
@@ -299,18 +335,20 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
 
           {/* Related connections */}
           <div>
-            <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-wider mb-2 font-[family-name:var(--font-mono)]">
+            <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-[0.12em] font-semibold mb-2 font-[family-name:var(--font-mono)] flex items-center gap-2">
               Related ({connections.length})
+              {loadingConns && <Loader2 className="h-3 w-3 animate-spin text-[#6e6a78]" />}
             </h4>
             {connections.length > 0 ? (
               <div className="space-y-1">
-                {connections.map((conn) => (
+                {(showAllConns ? connections : connections.slice(0, RELATED_LIMIT)).map((conn) => (
                   <div
                     key={conn.id}
-                    className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-[#2e2a38]/50 cursor-default transition-colors"
+                    className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-[#2e2a38]/50 cursor-pointer transition-colors"
+                    onClick={() => onNavigate ? onNavigate(conn.id) : navigate(`/explorer?id=${conn.id}`)}
                   >
-                    <TypeBadge type={conn.type} />
-                    <span className="text-xs text-[#ece9f1] truncate flex-1">
+                    <TypeBadge type={conn.type} size="xs" />
+                    <span className="text-xs text-[#ece9f1] truncate flex-1 min-w-0">
                       {conn.summary || conn.label || conn.id.slice(0, 8)}
                     </span>
                     <span
@@ -327,8 +365,17 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
                     </span>
                   </div>
                 ))}
+                {connections.length > RELATED_LIMIT && !showAllConns && (
+                  <button
+                    onClick={() => setShowAllConns(true)}
+                    className="flex items-center gap-1 text-[11px] text-[#6e6a78] hover:text-[#9d99a8] transition-colors px-2 py-1"
+                  >
+                    <ChevronDown className="h-3 w-3" />
+                    {connections.length - RELATED_LIMIT} more
+                  </button>
+                )}
               </div>
-            ) : (
+            ) : loadingConns ? null : (
               <p className="text-xs text-[#6e6a78] italic">No related nodes found</p>
             )}
           </div>
@@ -338,14 +385,15 @@ export function NodeDetail({ nodeId, onClose, onDeleted }: NodeDetailProps) {
             <>
               <Separator className="bg-[#2e2a38]" />
               <div>
-                <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-wider mb-2 font-[family-name:var(--font-mono)]">
+                <h4 className="text-[11px] text-[#6e6a78] uppercase tracking-[0.12em] font-semibold mb-2 font-[family-name:var(--font-mono)]">
                   Links ({node.links.length})
                 </h4>
                 <div className="space-y-1">
                   {node.links.map((link) => (
                     <div
                       key={link.node_id}
-                      className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-[#2e2a38]/50 cursor-default text-xs text-[#ece9f1]"
+                      className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-[#2e2a38]/50 cursor-pointer text-xs text-[#ece9f1] transition-colors"
+                      onClick={() => onNavigate ? onNavigate(link.node_id) : navigate(`/explorer?id=${link.node_id}`)}
                     >
                       {link.label && (
                         <span className="text-[10px] text-[#6e6a78]">{link.label}</span>

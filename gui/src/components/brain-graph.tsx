@@ -50,28 +50,26 @@ interface GraphNodeData {
 
 function GraphNode({ data }: NodeProps<RFNode<GraphNodeData>>) {
   const { label, nodeType, size, color, isFocused } = data;
+  const labelLen = size > 60 ? 28 : size > 45 ? 20 : 14;
   return (
     <div
-      className="flex flex-col items-center justify-center rounded-full border-2 transition-shadow"
+      className="flex flex-col items-center justify-center rounded-full border-2 transition-shadow cursor-pointer"
       style={{
         width: size,
         height: size,
-        backgroundColor: `${color}22`,
-        borderColor: isFocused ? "#fff" : color,
-        boxShadow: isFocused ? `0 0 12px ${color}66` : "none",
+        backgroundColor: `${color}20`,
+        borderColor: isFocused ? "#ece9f1" : `${color}88`,
+        boxShadow: isFocused ? `0 0 16px ${color}55` : `0 2px 8px rgba(0,0,0,0.3)`,
       }}
     >
       <Handle type="target" position={Position.Top} className="!bg-transparent !border-none !w-0 !h-0" />
       <span
-        className="text-[10px] leading-tight text-center px-1 font-medium"
-        style={{ color: "#e0e0e0", maxWidth: size - 8 }}
+        className="text-[11px] leading-tight text-center px-1.5 font-medium text-[#ece9f1]"
+        style={{ maxWidth: size - 12 }}
       >
-        {truncate(label, 16)}
+        {truncate(label, labelLen)}
       </span>
-      <span
-        className="text-[8px] font-medium mt-0.5"
-        style={{ color }}
-      >
+      <span className="text-[9px] font-medium mt-0.5 uppercase tracking-wide" style={{ color }}>
         {nodeType}
       </span>
       <Handle type="source" position={Position.Bottom} className="!bg-transparent !border-none !w-0 !h-0" />
@@ -95,7 +93,6 @@ export function BrainGraph({ nodeId, depth, limit, onNodeClick, onNodeDoubleClic
       setError(null);
       try {
         const data = await api.graph.data(nodeId, depth, limit);
-
         if (cancelled) return;
 
         if (data.nodes.length === 0) {
@@ -105,12 +102,7 @@ export function BrainGraph({ nodeId, depth, limit, onNodeClick, onNodeDoubleClic
           return;
         }
 
-        // Build d3-force simulation
-        const simNodes: SimNode[] = data.nodes.map((n) => ({
-          ...n,
-          x: 0,
-          y: 0,
-        }));
+        const simNodes: SimNode[] = data.nodes.map((n) => ({ ...n, x: 0, y: 0 }));
         const simLinks: SimulationLinkDatum<SimNode>[] = data.edges.map((e) => ({
           source: e.source,
           target: e.target,
@@ -121,90 +113,72 @@ export function BrainGraph({ nodeId, depth, limit, onNodeClick, onNodeDoubleClic
             "link",
             forceLink<SimNode, SimulationLinkDatum<SimNode>>(simLinks)
               .id((d) => d.id)
-              .distance(150)
+              .distance(180)
           )
-          .force("charge", forceManyBody().strength(-300))
+          .force("charge", forceManyBody().strength(-400))
           .force("center", forceCenter(400, 300))
-          .force("collide", forceCollide(60))
+          .force("collide", forceCollide(80))
           .stop();
 
-        // Run 300 ticks synchronously
         for (let i = 0; i < 300; i++) sim.tick();
-
         if (cancelled) return;
 
-        // Convert to React Flow nodes
         const nodes: RFNode<GraphNodeData>[] = simNodes.map((sn) => {
-          const importance = sn.importance ?? 0.5;
-          const size = 20 + importance * 40;
-          const color = TYPE_COLORS[sn.type] || "#6b6b8a";
+          const imp = sn.importance ?? 0.5;
+          const isFocused = sn.id === nodeId;
+          // Focused node is largest, others scale with importance
+          const size = isFocused ? 80 : 36 + imp * 36;
+          const color = TYPE_COLORS[sn.type] || "#6e6a78";
           return {
             id: sn.id,
             type: "graphNode",
             position: { x: sn.x ?? 0, y: sn.y ?? 0 },
-            data: {
-              label: sn.label,
-              nodeType: sn.type,
-              importance: sn.importance,
-              size,
-              color,
-              isFocused: sn.id === nodeId,
-            },
+            data: { label: sn.label, nodeType: sn.type, importance: sn.importance, size, color, isFocused },
             style: { width: size, height: size },
           };
         });
 
-        // Convert to React Flow edges
         const edges: RFEdge[] = data.edges.map((e, i) => ({
           id: `e-${i}`,
           source: e.source,
           target: e.target,
           style: {
-            stroke: "#4a4a8a",
-            strokeWidth: 1 + e.score * 3,
-            opacity: 0.6,
+            stroke: `${TYPE_COLORS[data.nodes.find((n) => n.id === e.source)?.type ?? ""] || "#4a4a6a"}88`,
+            strokeWidth: 1 + e.score * 2.5,
           },
-          animated: e.score > 0.7,
+          animated: e.score > 0.75,
         }));
 
         setRfNodes(nodes);
         setRfEdges(edges);
       } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load graph");
-        }
+        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load graph");
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
 
     load();
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, [nodeId, depth, limit]);
 
   const handleNodeClick = useCallback(
-    (_: React.MouseEvent, node: RFNode) => {
-      onNodeClick(node.id);
-    },
+    (_: React.MouseEvent, node: RFNode) => onNodeClick(node.id),
     [onNodeClick]
   );
 
   const handleNodeDoubleClick = useCallback(
-    (_: React.MouseEvent, node: RFNode) => {
-      onNodeDoubleClick?.(node.id);
-    },
+    (_: React.MouseEvent, node: RFNode) => onNodeDoubleClick?.(node.id),
     [onNodeDoubleClick]
   );
 
-  const defaultViewport = useMemo(() => ({ x: 0, y: 0, zoom: 0.8 }), []);
+  const defaultViewport = useMemo(() => ({ x: 0, y: 0, zoom: 0.85 }), []);
 
   if (loading) {
     return (
       <div className="flex items-center justify-center h-full">
-        <Loader2 className="h-6 w-6 animate-spin text-[#6b6b8a]" />
-        <span className="ml-2 text-sm text-[#6b6b8a]">Loading graph...</span>
+        <Loader2 className="h-5 w-5 animate-spin text-[#6e6a78]" />
+        <span className="ml-2 text-sm text-[#6e6a78]">Loading graph...</span>
       </div>
     );
   }
@@ -220,7 +194,7 @@ export function BrainGraph({ nodeId, depth, limit, onNodeClick, onNodeDoubleClic
   if (rfNodes.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <p className="text-sm text-[#6b6b8a]">No connections found for this node.</p>
+        <p className="text-sm text-[#6e6a78]">No connections found for this node.</p>
       </div>
     );
   }
@@ -241,7 +215,7 @@ export function BrainGraph({ nodeId, depth, limit, onNodeClick, onNodeDoubleClic
     >
       <Background color="#2a2a4a" gap={20} />
       <Controls
-        className="!bg-[#1a1a2e] !border-[#2a2a4a] !rounded-md [&>button]:!bg-[#1a1a2e] [&>button]:!border-[#2a2a4a] [&>button]:!fill-[#6b6b8a] [&>button:hover]:!bg-[#2a2a4a]"
+        className="!bg-[#1a1822] !border-[#2e2a38] !rounded-md [&>button]:!bg-[#1a1822] [&>button]:!border-[#2e2a38] [&>button]:!fill-[#6e6a78] [&>button:hover]:!bg-[#231f2b]"
       />
     </ReactFlow>
   );

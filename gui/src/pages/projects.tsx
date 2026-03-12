@@ -18,7 +18,7 @@ function ImportanceBar({ value }: { value: number | null }) {
     <div className="flex items-center gap-2">
       <div className="flex-1 h-1.5 rounded-full bg-[#2e2a38] overflow-hidden">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-[#d4a04a] to-[#e5b35a] transition-all"
+          className="h-full rounded-full bg-gradient-to-r from-[#d4a04a] to-[#e5b35a] animate-[barGrow_0.5s_ease-out_both] origin-left"
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -38,7 +38,7 @@ function ProjectCard({ project, onClick }: ProjectCardProps) {
 
   return (
     <Card
-      className="bg-[#1a1822] border-[#2e2a38] cursor-pointer hover:border-[#d4a04a40] transition-colors group"
+      className="bg-[#1a1822] border-[#2e2a38] border-l-2 border-l-[#e85a8a]/25 cursor-pointer hover:border-[#d4a04a40] hover:-translate-y-px hover:shadow-lg hover:shadow-black/20 active:translate-y-0 transition-all duration-150 group"
       onClick={onClick}
     >
       <CardHeader className="pb-3">
@@ -124,7 +124,7 @@ export function Projects() {
   return (
     <div className="p-6 flex flex-col h-full overflow-auto">
       <div className="flex items-center justify-between mb-6">
-        <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">Projects</h2>
+        <h2 className="text-xl font-bold text-[#ece9f1] font-[family-name:var(--font-heading)] tracking-tight">Projects</h2>
       </div>
 
       {loading && (

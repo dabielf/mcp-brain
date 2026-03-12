@@ -17,6 +17,7 @@ const NAV_ITEMS = [
   { label: "Explorer", to: "/explorer", group: "Browse" },
   { label: "Graph", to: "/graph", group: "Browse" },
   { label: "Actions", to: "/actions", group: "Manage" },
+  { label: "Insights", to: "/insights", group: "Manage" },
   { label: "Projects", to: "/projects", group: "Manage" },
   { label: "People", to: "/people", group: "Manage" },
   { label: "Resources", to: "/resources", group: "Manage" },

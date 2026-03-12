@@ -1,10 +1,10 @@
 export const TYPE_COLORS: Record<string, string> = {
-  thought: "#a8a3c0",
-  action: "#e8a44a",
-  person: "#5ac8e8",
-  goal: "#4ade80",
-  project: "#e85a8a",
-  resource: "#d4a04a",
+  thought: "#b8a9e0",
+  action: "#f0a830",
+  person: "#48d4f0",
+  goal: "#3de87a",
+  project: "#f05888",
+  resource: "#e0b040",
 };
 
 export function getNodeLabel(metadata: Record<string, unknown>): string {

@@ -1,10 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { api, type Node } from "@/lib/api";
+import { useQuery, setQueryData } from "@/lib/store";
 import { getNodeLabel } from "@/lib/constants";
 import { NodeDetail } from "@/components/node-detail";
 import { CardGridSkeleton } from "@/components/skeleton";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Link2, HardDrive, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 
 interface ResourceCardProps {
   node: Node;
@@ -25,7 +25,7 @@ function ResourceCard({ node, onClick }: ResourceCardProps) {
   return (
     <button
       onClick={onClick}
-      className="w-full text-left bg-[#1a1822] border border-[#2e2a38] rounded-xl p-4 hover:border-[#d4a04a40] hover:bg-[#231f2b] transition-colors focus:outline-none focus:ring-2 focus:ring-[#d4a04a]/40"
+      className="w-full text-left bg-[#1a1822] border border-[#2e2a38] rounded-xl p-4 hover:border-[#d4a04a40] hover:bg-[#231f2b] hover:-translate-y-px hover:shadow-lg hover:shadow-black/20 active:translate-y-0 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#d4a04a]/40"
     >
       {/* Title row */}
       <div className="flex items-start justify-between gap-2 mb-1">
@@ -81,32 +81,16 @@ function ResourceCard({ node, onClick }: ResourceCardProps) {
 }
 
 export function Resources() {
-  const [nodes, setNodes] = useState<Node[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, loading } = useQuery<Node[]>("nodes:resource", () =>
+    api.nodes.search({ type: "resource", sort: "newest", limit: "50" }).then((r) => r.results)
+  );
+  const nodes = data ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
-      try {
-        const { results } = await api.nodes.search({
-          type: "resource",
-          sort: "newest",
-          limit: "50",
-        });
-        setNodes(results);
-      } catch {
-        // handled by api interceptor
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
-  }, []);
-
   const handleDeleted = () => {
+    const id = selectedId;
     setSelectedId(null);
-    setNodes((prev) => prev.filter((n) => n.id !== selectedId));
+    if (id) setQueryData("nodes:resource", nodes.filter((n) => n.id !== id));
   };
 
   return (
@@ -115,72 +99,42 @@ export function Resources() {
       <div className="flex-1 min-w-0 p-6 overflow-y-auto">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h2 className="text-lg font-semibold text-[#ece9f1] font-[family-name:var(--font-heading)]">Resources</h2>
+            <h2 className="text-xl font-bold text-[#ece9f1] font-[family-name:var(--font-heading)] tracking-tight">Resources</h2>
             {!loading && (
               <p className="text-[#6e6a78] text-sm mt-0.5">
-                {nodes.length} {nodes.length === 1 ? "resource" : "resources"}
+                <span className="text-[#d4a04a] font-medium font-[family-name:var(--font-mono)]">{nodes.length}</span> {nodes.length === 1 ? "resource" : "resources"}
               </p>
             )}
           </div>
         </div>
 
-        <Tabs defaultValue="links">
-          <TabsList className="bg-[#1a1822] border border-[#2e2a38] mb-6">
-            <TabsTrigger
-              value="links"
-              className="data-[state=active]:bg-[#231f2b] data-[state=active]:text-[#ece9f1] text-[#6e6a78] gap-1.5"
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              Links
-            </TabsTrigger>
-            <TabsTrigger
-              value="files"
-              className="data-[state=active]:bg-[#231f2b] data-[state=active]:text-[#ece9f1] text-[#6e6a78] gap-1.5"
-            >
-              <HardDrive className="h-3.5 w-3.5" />
-              Files
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="links">
-            {loading ? (
-              <CardGridSkeleton count={6} cols="grid-cols-1 lg:grid-cols-2 xl:grid-cols-3" />
-            ) : nodes.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-20 text-center">
-                <p className="text-[#6e6a78] text-sm">No resources saved yet.</p>
-                <p className="text-[#6e6a78] text-xs mt-1">
-                  Ask your AI to save a link or resource and it&apos;ll appear here.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3 stagger-children">
-                {nodes.map((node) => (
-                  <ResourceCard
-                    key={node.id}
-                    node={node}
-                    onClick={() => setSelectedId(node.id)}
-                  />
-                ))}
-              </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="files">
-            <div className="flex flex-col items-center justify-center py-20 text-center border border-dashed border-[#2e2a38] rounded-xl">
-              <HardDrive className="h-10 w-10 text-[#2e2a38] mb-3" />
-              <p className="text-[#6e6a78] text-sm font-medium">Coming soon — AutoRAG integration</p>
-              <p className="text-[#6e6a78] text-xs mt-1 max-w-xs">
-                File uploads and document search will be available once AutoRAG support is added.
-              </p>
-            </div>
-          </TabsContent>
-        </Tabs>
+        {loading ? (
+          <CardGridSkeleton count={6} cols="grid-cols-1 lg:grid-cols-2 xl:grid-cols-3" />
+        ) : nodes.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center">
+            <p className="text-[#6e6a78] text-sm">No resources saved yet.</p>
+            <p className="text-[#6e6a78] text-xs mt-1">
+              Share a link or reference in conversation to start your collection.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3 stagger-children">
+            {nodes.map((node) => (
+              <ResourceCard
+                key={node.id}
+                node={node}
+                onClick={() => setSelectedId(node.id)}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Detail panel */}
       {selectedId && (
-        <div className="w-80 flex-shrink-0 border-l border-[#2e2a38] overflow-y-auto">
+        <div className="w-[28rem] flex-shrink-0 border-l border-[#2e2a38] flex flex-col overflow-hidden animate-[slideInRight_0.2s_ease-out]">
           <NodeDetail
+            key={selectedId}
             nodeId={selectedId}
             onClose={() => setSelectedId(null)}
             onDeleted={handleDeleted}
