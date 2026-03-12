@@ -930,6 +930,119 @@ ${primaryField ? `- Do not modify the primary field "${primaryField}"` : ""}
   };
 }
 
+export async function getNodeById(
+  id: string,
+  db: Database
+): Promise<{
+  id: string;
+  type: string;
+  metadata: Record<string, unknown>;
+  tags: string[];
+  created_at: string;
+  access_count: number;
+  last_accessed: string | null;
+  importance: number | null;
+  links: { node_id: string; label: string | null; metadata: Record<string, unknown> }[];
+} | null> {
+  const rows = await db
+    .select()
+    .from(nodes)
+    .where(eq(nodes.id, id))
+    .limit(1);
+
+  if (rows.length === 0) return null;
+  const row = rows[0]!;
+
+  const tagRows = await db
+    .select({ tagName: nodeTags.tagName })
+    .from(nodeTags)
+    .where(eq(nodeTags.nodeId, id));
+
+  const linkRows = await db
+    .select()
+    .from(nodeLinks)
+    .where(or(eq(nodeLinks.nodeAId, id), eq(nodeLinks.nodeBId, id)));
+
+  await db
+    .update(nodes)
+    .set({ accessCount: sql`${nodes.accessCount} + 1`, lastAccessed: new Date() })
+    .where(eq(nodes.id, id));
+
+  return {
+    id: row.id,
+    type: row.type,
+    metadata: row.metadata as Record<string, unknown>,
+    tags: tagRows.map(t => t.tagName),
+    created_at: row.createdAt.toISOString(),
+    access_count: row.accessCount,
+    last_accessed: row.lastAccessed?.toISOString() || null,
+    importance: row.importance,
+    links: linkRows.map(l => ({
+      node_id: l.nodeAId === id ? l.nodeBId : l.nodeAId,
+      label: l.label,
+      metadata: l.metadata as Record<string, unknown>,
+    })),
+  };
+}
+
+export async function getGraphData(
+  nodeId: string,
+  depth: number,
+  limit: number,
+  db: Database
+): Promise<{
+  nodes: { id: string; type: string; label: string; importance: number | null }[];
+  edges: { source: string; target: string; score: number }[];
+}> {
+  const maxDepth = Math.min(depth, 3);
+  const maxNodes = Math.min(limit, 100);
+
+  const seen = new Set<string>();
+  const graphNodes: Map<string, { id: string; type: string; label: string; importance: number | null }> = new Map();
+  const graphEdges: { source: string; target: string; score: number }[] = [];
+  const queue: { id: string; level: number }[] = [{ id: nodeId, level: 0 }];
+
+  const rootRows = await db.select().from(nodes).where(eq(nodes.id, nodeId)).limit(1);
+  if (rootRows.length === 0) return { nodes: [], edges: [] };
+  const root = rootRows[0]!;
+  const rootMeta = root.metadata as Record<string, unknown>;
+  graphNodes.set(nodeId, {
+    id: nodeId,
+    type: root.type,
+    label: (rootMeta.name || rootMeta.content || rootMeta.title || root.type) as string,
+    importance: root.importance,
+  });
+  seen.add(nodeId);
+
+  while (queue.length > 0 && graphNodes.size < maxNodes) {
+    const current = queue.shift()!;
+    if (current.level >= maxDepth) continue;
+
+    const connections = await exploreConnections(current.id, "strongest", null, null, 15, db);
+    for (const conn of connections.connections) {
+      if (graphNodes.size >= maxNodes) break;
+
+      graphEdges.push({ source: current.id, target: conn.id, score: conn.score });
+
+      if (!seen.has(conn.id)) {
+        seen.add(conn.id);
+        graphNodes.set(conn.id, {
+          id: conn.id,
+          type: conn.type,
+          label: conn.summary,
+          importance: null,
+        });
+        queue.push({ id: conn.id, level: current.level + 1 });
+      }
+    }
+  }
+
+  return {
+    nodes: Array.from(graphNodes.values()),
+    edges: graphEdges,
+  };
+}
+
 export async function batchUpdate(
   nodeIds: string[],
   addTagNames: string[],

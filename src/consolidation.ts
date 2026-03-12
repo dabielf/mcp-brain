@@ -561,6 +561,17 @@ Rules:
     .where(eq(nodes.id, anchor.id));
 }
 
+export async function getPipelineHistory(env: Env): Promise<unknown[]> {
+  const list = await env.BRAIN_KV.list({ prefix: "PIPELINE:" });
+  const runs = await Promise.all(
+    list.keys.slice(0, 50).map(async (key) => {
+      const val = await env.BRAIN_KV.get(key.name);
+      return val ? { timestamp: key.name.replace("PIPELINE:", ""), ...JSON.parse(val) } : null;
+    })
+  );
+  return runs.filter(Boolean).reverse();
+}
+
 // ── Orchestrator ────────────────────────────────────────────────────────────
 
 export async function runConsolidationPipeline(
@@ -599,13 +610,19 @@ export async function runConsolidationPipeline(
     const step2b = await stepConsolidate(db, env, step2a.processed_ids, step2a.insight_ids);
     console.log(JSON.stringify({ event: "consolidation", step: "consolidate", result: step2b }));
 
-    return {
+    const result = {
       skipped: false,
       step1,
       step2a: { insights_created: step2a.insights_created },
       step2b,
       ms: Date.now() - t0,
     };
+
+    // Store run history in KV (7 day TTL)
+    const runKey = `PIPELINE:${new Date().toISOString()}`;
+    await env.BRAIN_KV.put(runKey, JSON.stringify(result), { expirationTtl: 604800 });
+
+    return result;
   } finally {
     await setSetting("consolidation_lock", "", db, env);
   }
