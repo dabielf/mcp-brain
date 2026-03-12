@@ -146,7 +146,8 @@ async function handleSearchNodes(url: URL, ctx: ApiContext): Promise<Response> {
     p.get("since"),
     p.get("min_importance") ? parseFloat(p.get("min_importance")!) : null,
     ctx.db,
-    ctx.env
+    ctx.env,
+    Math.max(parseInt(p.get("offset") || "0"), 0)
   );
   return json(result);
 }

@@ -202,7 +202,8 @@ export async function searchNodes(
   since: string | null,
   minImportance: number | null,
   db: Database,
-  env: Env
+  env: Env,
+  offset: number = 0
 ): Promise<{ results: SearchResult[] }> {
   // Resolve sinceDate if provided
   let sinceDate: Date | null = null;
@@ -263,6 +264,7 @@ export async function searchNodes(
     }
     const rows = await q
       .orderBy(sort === "newest" ? sql`${nodes.createdAt} DESC` : sql`${nodes.createdAt} ASC`)
+      .offset(offset)
       .limit(limit);
 
     const hydrated = rows.map(r => ({ ...r, score: 0 }));
@@ -291,6 +293,7 @@ export async function searchNodes(
     }
     const rows = await q
       .orderBy(sort === "newest" ? sql`${nodes.createdAt} DESC` : sql`${nodes.createdAt} ASC`)
+      .offset(offset)
       .limit(limit);
 
     const hydrated = rows.map(r => ({ ...r, score: r.cosineScore }));
@@ -317,7 +320,7 @@ export async function searchNodes(
   }
   const rows = await q
     .orderBy(cosineDistance(nodes.embedding, vector))
-    .limit(limit * 2);
+    .limit((limit + offset) * 2);
 
   // Compute blended score in JS
   const maxCount = Math.max(...rows.map(r => r.accessCount), 0);
@@ -337,7 +340,7 @@ export async function searchNodes(
   });
 
   scored.sort((a, b) => b.score - a.score);
-  const topRows = scored.slice(0, limit);
+  const topRows = scored.slice(offset, offset + limit);
 
   const results = await hydrateResults(topRows, null, includeLinks, db);
   console.log(JSON.stringify({ event: "perf", op: "search_nodes", path: "relevance", rows: rows.length, ms: Date.now() - t0 }));
