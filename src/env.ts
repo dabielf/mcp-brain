@@ -6,6 +6,7 @@ export interface Env {
   BRAIN_KV: KVNamespace;
   OAUTH_KV: KVNamespace; // Required by @cloudflare/workers-oauth-provider (hardcoded binding name)
   OAUTH_PROVIDER: import("@cloudflare/workers-oauth-provider").OAuthHelpers;
+  ASSETS: Fetcher;
 }
 
 // Dedup thresholds

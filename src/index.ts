@@ -6,6 +6,7 @@ import { createMcpBrainServer } from "./mcp.js";
 import { createDb } from "./database.js";
 import { runConsolidationPipeline } from "./consolidation.js";
 import { ensureCoreTypes } from "./core-types.js";
+import { handleApiRequest } from "./api.js";
 
 export type { Env };
 
@@ -35,6 +36,15 @@ const oauthProvider = new OAuthProvider({
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const handler = createMcpHandler(server as any);
         return handler(request, env, ctx);
+      }
+
+      // API routes (JWT cookie auth)
+      if (url.pathname.startsWith("/api/")) {
+        const db = createDb(env.SUPABASE_DB_URL);
+        await ensureCoreTypes(db, env);
+        const apiResponse = await handleApiRequest(request, { db, env });
+        if (apiResponse) return apiResponse;
+        return new Response("Not Found", { status: 404 });
       }
 
       if (url.pathname === "/authorize" && request.method === "GET") {
@@ -70,7 +80,10 @@ const oauthProvider = new OAuthProvider({
         return Response.redirect(redirectTo, 302);
       }
 
-      return jsonError("Not found", 404);
+      // Serve static assets (SPA fallback)
+      const assetResponse = await env.ASSETS.fetch(request);
+      if (assetResponse.status !== 404) return assetResponse;
+      return env.ASSETS.fetch(new Request(new URL("/index.html", request.url), request));
     },
   },
   authorizeEndpoint: "/authorize",
