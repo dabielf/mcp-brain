@@ -125,6 +125,164 @@ body::before {
   outline-offset: 2px;
 }
 
+/* Playbook markdown prose */
+.playbook-prose {
+  font-family: var(--font-body);
+  font-size: 0.9375rem;
+  line-height: 1.75;
+  color: #c8c4d0;
+}
+
+.playbook-prose h1 {
+  font-family: var(--font-heading);
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #ece9f1;
+  margin-top: 2.5rem;
+  margin-bottom: 0.75rem;
+  letter-spacing: -0.01em;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #2e2a3860;
+}
+
+.playbook-prose h2 {
+  font-family: var(--font-heading);
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #d4a04a;
+  margin-top: 2rem;
+  margin-bottom: 0.5rem;
+  letter-spacing: 0.01em;
+}
+
+.playbook-prose h3 {
+  font-family: var(--font-heading);
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #b8a9e0;
+  margin-top: 1.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.playbook-prose h4 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #9d99a8;
+  margin-top: 1.25rem;
+  margin-bottom: 0.3rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 0.8rem;
+}
+
+.playbook-prose *:first-child {
+  margin-top: 0;
+}
+
+.playbook-prose p {
+  margin: 0.75rem 0;
+}
+
+.playbook-prose strong {
+  color: #ece9f1;
+  font-weight: 600;
+}
+
+.playbook-prose em {
+  color: #b8a9e0;
+  font-style: italic;
+}
+
+.playbook-prose a {
+  color: #5ac8e8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.playbook-prose a:hover {
+  color: #7dd8f0;
+}
+
+.playbook-prose ul, .playbook-prose ol {
+  margin: 0.5rem 0;
+  padding-left: 1.5rem;
+}
+
+.playbook-prose li {
+  margin: 0.3rem 0;
+}
+
+.playbook-prose li::marker {
+  color: #6e6a78;
+}
+
+.playbook-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background: #2e2a38;
+  color: #e0b040;
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+}
+
+.playbook-prose pre {
+  background: #14121a;
+  border: 1px solid #2e2a3860;
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin: 1rem 0;
+  overflow-x: auto;
+}
+
+.playbook-prose pre code {
+  background: none;
+  padding: 0;
+  color: #c8c4d0;
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+
+.playbook-prose blockquote {
+  border-left: 3px solid #d4a04a40;
+  padding-left: 1rem;
+  margin: 1rem 0;
+  color: #9d99a8;
+  font-style: italic;
+}
+
+.playbook-prose hr {
+  border: none;
+  border-top: 1px solid #2e2a38;
+  margin: 2rem 0;
+}
+
+.playbook-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 0.85rem;
+}
+
+.playbook-prose th {
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 2px solid #2e2a38;
+  color: #ece9f1;
+  font-weight: 600;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.playbook-prose td {
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid #2e2a3850;
+  color: #c8c4d0;
+}
+
+.playbook-prose tr:hover td {
+  background: #1a182240;
+}
+
 /* Accessibility: respect reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {

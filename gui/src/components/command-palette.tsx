@@ -22,6 +22,7 @@ const NAV_ITEMS = [
   { label: "People", to: "/people", group: "Manage" },
   { label: "Resources", to: "/resources", group: "Manage" },
   { label: "Pipeline", to: "/pipeline", group: "System" },
+  { label: "Playbooks", to: "/playbooks", group: "System" },
   { label: "Settings", to: "/settings", group: "System" },
 ];
 

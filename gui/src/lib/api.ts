@@ -280,6 +280,24 @@ export const api = {
         ["/settings"],
       ),
   },
+  playbooks: {
+    list: () => cachedGet<{ playbooks: PlaybookSummary[] }>("/playbooks", 60_000),
+    get: (name: string) => cachedGet<Playbook>(`/playbooks/${encodeURIComponent(name)}`, 60_000),
+    create: (data: { name: string; description: string; content: string }) =>
+      mutate<{ ok: true; name: string }>("/playbooks", { method: "POST", body: JSON.stringify(data) }, ["/playbooks"]),
+    update: (name: string, data: { description?: string; content?: string }) =>
+      mutate<{ ok: true; name: string }>(
+        `/playbooks/${encodeURIComponent(name)}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+        ["/playbooks", `/playbooks/${encodeURIComponent(name)}`],
+      ),
+    delete: (name: string) =>
+      mutate<{ ok: true }>(
+        `/playbooks/${encodeURIComponent(name)}`,
+        { method: "DELETE" },
+        ["/playbooks"],
+      ),
+  },
   cache: { invalidate },
 };
 
@@ -370,6 +388,17 @@ export type ProjectStats = {
 export type Settings = {
   timezone: string | null;
   ai_provider: string | null;
+};
+
+export type PlaybookSummary = {
+  name: string;
+  description: string;
+  updated_at: string;
+};
+
+export type Playbook = {
+  name: string;
+  content: string;
 };
 
 export { ApiError };

@@ -11,6 +11,7 @@ import { People } from "@/pages/people";
 import { Resources } from "@/pages/resources";
 import { Pipeline } from "@/pages/pipeline";
 import { Insights } from "@/pages/insights";
+import { Playbooks } from "@/pages/playbooks";
 import { Settings } from "@/pages/settings";
 
 export default function App() {
@@ -39,6 +40,7 @@ function AuthenticatedLayout() {
           <Route path="/people" element={<People />} />
           <Route path="/resources" element={<Resources />} />
           <Route path="/insights" element={<Insights />} />
+          <Route path="/playbooks" element={<Playbooks />} />
           <Route path="/pipeline" element={<Pipeline />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>

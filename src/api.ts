@@ -5,6 +5,7 @@ import { searchNodes, createNode, updateNode, deleteNode, batchUpdate, exploreCo
 import { listTypes } from "./types.js";
 import { getSetting, setSetting } from "./settings.js";
 import { runConsolidationPipeline, getPipelineHistory } from "./consolidation.js";
+import { listPlaybooks, loadPlaybook, managePlaybook } from "./playbooks.js";
 
 export type ApiContext = { db: Database; env: Env };
 
@@ -103,6 +104,45 @@ export async function handleApiRequest(
     if (!allowed.includes(body.key)) return json({ error: "Invalid setting" }, 400);
     await setSetting(body.key, body.value, ctx.db, ctx.env);
     return json({ ok: true });
+  }
+
+  // Playbooks
+  if (path === "/api/playbooks" && request.method === "GET") {
+    return json(await listPlaybooks(ctx.db));
+  }
+  if (path.match(/^\/api\/playbooks\/[^/]+$/) && request.method === "GET") {
+    const name = decodeURIComponent(path.split("/").pop()!);
+    try {
+      return json(await loadPlaybook(name, ctx.db));
+    } catch {
+      return json({ error: "Not found" }, 404);
+    }
+  }
+  if (path === "/api/playbooks" && request.method === "POST") {
+    const body = await request.json() as { name: string; description: string; content: string };
+    if (!body.name || !body.description || !body.content) return json({ error: "name, description, and content are required" }, 400);
+    try {
+      return json(await managePlaybook("create", body.name, body.description, body.content, ctx.db, ctx.env));
+    } catch (e: any) {
+      return json({ error: e.message }, 400);
+    }
+  }
+  if (path.match(/^\/api\/playbooks\/[^/]+$/) && request.method === "PATCH") {
+    const name = decodeURIComponent(path.split("/").pop()!);
+    const body = await request.json() as { description?: string; content?: string };
+    try {
+      return json(await managePlaybook("update", name, body.description ?? null, body.content ?? null, ctx.db, ctx.env));
+    } catch (e: any) {
+      return json({ error: e.message }, 400);
+    }
+  }
+  if (path.match(/^\/api\/playbooks\/[^/]+$/) && request.method === "DELETE") {
+    const name = decodeURIComponent(path.split("/").pop()!);
+    try {
+      return json(await managePlaybook("delete", name, null, null, ctx.db, ctx.env));
+    } catch (e: any) {
+      return json({ error: e.message }, 400);
+    }
   }
 
   // Project stats
