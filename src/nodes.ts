@@ -42,26 +42,24 @@ export async function createNode(
 
   const result = await resolveNode({ type, metadata }, schema, db, env);
 
-  const resolvedTags: string[] = [];
-  for (const tag of tagNames) {
-    const resolved = await resolveTag(tag, db, env);
-    resolvedTags.push(resolved.name);
-    await db.insert(nodeTags)
-      .values({ nodeId: result.id, tagName: resolved.name })
-      .onConflictDoNothing();
-  }
+  // Resolve all tags in parallel
+  const resolvedResults = await Promise.all(tagNames.map(tag => resolveTag(tag, db, env)));
+  const resolvedTags = resolvedResults.map(r => r.name);
+
+  // Insert tag associations in parallel
+  await Promise.all(resolvedTags.map(tagName =>
+    db.insert(nodeTags).values({ nodeId: result.id, tagName }).onConflictDoNothing()
+  ));
 
   // Auto-tag: project nodes get their name as a tag with kind="project"
   if (type === "project" && result.created) {
     const projectName = metadata.name as string | undefined;
     if (projectName) {
       const resolved = await resolveTag(projectName, db, env);
-      // Ensure the tag has kind="project"
-      await db.update(tags).set({ kind: "project" }).where(eq(tags.name, resolved.name));
-      // Tag the node
-      await db.insert(nodeTags)
-        .values({ nodeId: result.id, tagName: resolved.name })
-        .onConflictDoNothing();
+      await Promise.all([
+        db.update(tags).set({ kind: "project" }).where(eq(tags.name, resolved.name)),
+        db.insert(nodeTags).values({ nodeId: result.id, tagName: resolved.name }).onConflictDoNothing(),
+      ]);
       if (!resolvedTags.includes(resolved.name)) {
         resolvedTags.push(resolved.name);
       }
@@ -191,11 +189,12 @@ async function hydrateResults(
     });
   }
 
-  // Bump access count (fire-and-forget)
+  // Bump access count — truly fire-and-forget (don't await)
   if (results.length > 0) {
-    await db.update(nodes)
+    db.update(nodes)
       .set({ accessCount: sql`${nodes.accessCount} + 1`, lastAccessed: sql`NOW()` })
-      .where(inArray(nodes.id, results.map(r => r.id)));
+      .where(inArray(nodes.id, results.map(r => r.id)))
+      .then(() => {}, () => {});
   }
 
   return results;
@@ -396,14 +395,14 @@ export async function updateNode(
 
   let resolvedTags: string[] = [];
   if (tagNames !== null) {
-    await db.delete(nodeTags).where(eq(nodeTags.nodeId, nodeId));
-    for (const tag of tagNames) {
-      const resolved = await resolveTag(tag, db, env);
-      resolvedTags.push(resolved.name);
-      await db.insert(nodeTags)
-        .values({ nodeId, tagName: resolved.name })
-        .onConflictDoNothing();
-    }
+    const [, resolvedResults] = await Promise.all([
+      db.delete(nodeTags).where(eq(nodeTags.nodeId, nodeId)),
+      Promise.all(tagNames.map(tag => resolveTag(tag, db, env))),
+    ]);
+    resolvedTags = resolvedResults.map(r => r.name);
+    await Promise.all(resolvedTags.map(tagName =>
+      db.insert(nodeTags).values({ nodeId, tagName }).onConflictDoNothing()
+    ));
   } else {
     const tagRows = await db
       .select({ tagName: nodeTags.tagName })
@@ -425,11 +424,11 @@ export async function deleteNode(
     .where(eq(nodes.id, nodeId));
   if (!existing) throw new Error("Node not found");
 
-  await db.delete(nodeLinks).where(or(
-    eq(nodeLinks.nodeAId, nodeId),
-    eq(nodeLinks.nodeBId, nodeId),
-  ));
-  await db.delete(nodeTags).where(eq(nodeTags.nodeId, nodeId));
+  // Delete links + tags in parallel, then the node
+  await Promise.all([
+    db.delete(nodeLinks).where(or(eq(nodeLinks.nodeAId, nodeId), eq(nodeLinks.nodeBId, nodeId))),
+    db.delete(nodeTags).where(eq(nodeTags.nodeId, nodeId)),
+  ]);
   await db.delete(nodes).where(eq(nodes.id, nodeId));
 
   return { ok: true, node_id: nodeId, deleted_type: existing.type, deleted_metadata: existing.metadata as Record<string, unknown> };
@@ -595,8 +594,10 @@ export async function linkManager(
   db: Database,
   env: Env
 ): Promise<{ ok: true; action: string; node_a: string; node_b: string; score?: number }> {
-  const [nodeA] = await db.select({ id: nodes.id, embedding: nodes.embedding }).from(nodes).where(eq(nodes.id, nodeAId));
-  const [nodeB] = await db.select({ id: nodes.id, embedding: nodes.embedding }).from(nodes).where(eq(nodes.id, nodeBId));
+  const [[nodeA], [nodeB]] = await Promise.all([
+    db.select({ id: nodes.id, embedding: nodes.embedding }).from(nodes).where(eq(nodes.id, nodeAId)),
+    db.select({ id: nodes.id, embedding: nodes.embedding }).from(nodes).where(eq(nodes.id, nodeBId)),
+  ]);
   if (!nodeA) throw new Error(`Node ${nodeAId} not found`);
   if (!nodeB) throw new Error(`Node ${nodeBId} not found`);
 
@@ -711,15 +712,13 @@ export async function exploreConnections(
     .where(eq(nodes.id, nodeId));
   if (!target) throw new Error("Node not found");
 
-  // Manual links from link_manager
-  const linkedA = await db
-    .select({ id: nodeLinks.nodeBId, label: nodeLinks.label, score: nodeLinks.score })
-    .from(nodeLinks)
-    .where(eq(nodeLinks.nodeAId, nodeId));
-  const linkedB = await db
-    .select({ id: nodeLinks.nodeAId, label: nodeLinks.label, score: nodeLinks.score })
-    .from(nodeLinks)
-    .where(eq(nodeLinks.nodeBId, nodeId));
+  // Manual links from link_manager (parallel)
+  const [linkedA, linkedB] = await Promise.all([
+    db.select({ id: nodeLinks.nodeBId, label: nodeLinks.label, score: nodeLinks.score })
+      .from(nodeLinks).where(eq(nodeLinks.nodeAId, nodeId)),
+    db.select({ id: nodeLinks.nodeAId, label: nodeLinks.label, score: nodeLinks.score })
+      .from(nodeLinks).where(eq(nodeLinks.nodeBId, nodeId)),
+  ]);
   const manualLinks = [...linkedA, ...linkedB];
 
   // Live vector search for semantic connections (skip if no embedding)
@@ -968,20 +967,16 @@ export async function getNodeById(
   if (rows.length === 0) return null;
   const row = rows[0]!;
 
-  const tagRows = await db
-    .select({ tagName: nodeTags.tagName })
-    .from(nodeTags)
-    .where(eq(nodeTags.nodeId, id));
+  const [tagRows, linkRows] = await Promise.all([
+    db.select({ tagName: nodeTags.tagName }).from(nodeTags).where(eq(nodeTags.nodeId, id)),
+    db.select().from(nodeLinks).where(or(eq(nodeLinks.nodeAId, id), eq(nodeLinks.nodeBId, id))),
+  ]);
 
-  const linkRows = await db
-    .select()
-    .from(nodeLinks)
-    .where(or(eq(nodeLinks.nodeAId, id), eq(nodeLinks.nodeBId, id)));
-
-  await db
-    .update(nodes)
+  // Fire-and-forget access bump
+  db.update(nodes)
     .set({ accessCount: sql`${nodes.accessCount} + 1`, lastAccessed: new Date() })
-    .where(eq(nodes.id, id));
+    .where(eq(nodes.id, id))
+    .then(() => {}, () => {});
 
   return {
     id: row.id,
@@ -1083,25 +1078,21 @@ export async function batchUpdate(
     return { ok: true, updated: 0, skipped, tags_added: [], tags_removed: [] };
   }
 
-  // Add tags
-  const resolvedAddTags: string[] = [];
-  for (const tag of addTagNames) {
-    const resolved = await resolveTag(tag, db, env);
-    resolvedAddTags.push(resolved.name);
-    for (const nodeId of validIds) {
-      await db
-        .insert(nodeTags)
-        .values({ nodeId, tagName: resolved.name })
-        .onConflictDoNothing();
-    }
-  }
+  // Resolve + remove tags in parallel
+  const [resolvedResults] = await Promise.all([
+    Promise.all(addTagNames.map(tag => resolveTag(tag, db, env))),
+    Promise.all(removeTagNames.map(tag =>
+      db.delete(nodeTags).where(and(inArray(nodeTags.nodeId, validIds), eq(nodeTags.tagName, tag)))
+    )),
+  ]);
+  const resolvedAddTags = resolvedResults.map(r => r.name);
 
-  // Remove tags
-  for (const tag of removeTagNames) {
-    await db
-      .delete(nodeTags)
-      .where(and(inArray(nodeTags.nodeId, validIds), eq(nodeTags.tagName, tag)));
-  }
+  // Insert all tag associations in parallel
+  await Promise.all(resolvedAddTags.flatMap(tagName =>
+    validIds.map(nodeId =>
+      db.insert(nodeTags).values({ nodeId, tagName }).onConflictDoNothing()
+    )
+  ));
 
   return {
     ok: true,

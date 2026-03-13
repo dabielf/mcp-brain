@@ -4,6 +4,9 @@ import type { Database } from "./database.js";
 
 export type LLMMessage = { role: "system" | "user"; content: string };
 
+// Cache ai_provider per isolate — avoids KV read on every LLM call
+let cachedProvider: string | null = null;
+
 export function extractAiText(response: unknown, fallback = "{}"): string {
   if (typeof response === "string") return response;
   const r = response as Record<string, unknown>;
@@ -49,7 +52,10 @@ async function dispatchLLM(
   db: Database,
   workersModel: string
 ): Promise<string> {
-  const provider = (await getSetting<string>("ai_provider", db, env)) ?? "workers-ai";
+  if (!cachedProvider) {
+    cachedProvider = (await getSetting<string>("ai_provider", db, env)) ?? "workers-ai";
+  }
+  const provider = cachedProvider;
   if (provider === "gemini") {
     return callGemini(messages, maxTokens, env);
   }

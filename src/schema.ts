@@ -32,6 +32,8 @@ export const nodes = pgTable(
   (table) => [
     index("mb_nodes_type_idx").on(table.type),
     index("mb_nodes_created_at_idx").on(table.createdAt),
+    index("mb_nodes_importance_idx").on(table.importance),
+    index("mb_nodes_pipeline_idx").on(table.pipelineProcessedAt),
     index("mb_nodes_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
   ]
 );
@@ -75,6 +77,7 @@ export const nodeTags = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.nodeId, table.tagName] }),
+    index("mb_node_tags_tag_name_idx").on(table.tagName),
   ]
 );
 
