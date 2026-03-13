@@ -14,9 +14,9 @@ const oauthProvider = new OAuthProvider({
   apiRoute: "/mcp/oauth",
   apiHandler: {
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-      const db = createDb(env.SUPABASE_DB_URL);
+      const db = createDb(env);
       await ensureCoreTypes(db, env);
-      const server = createMcpBrainServer(env);
+      const server = createMcpBrainServer(env, db);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const handler = createMcpHandler(server as any, { route: "/mcp/oauth" });
       return handler(request, env, ctx);
@@ -30,9 +30,9 @@ const oauthProvider = new OAuthProvider({
       if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/message")) {
         const authErr = authenticate(request, env);
         if (authErr) return authErr;
-        const db = createDb(env.SUPABASE_DB_URL);
+        const db = createDb(env);
         await ensureCoreTypes(db, env);
-        const server = createMcpBrainServer(env);
+        const server = createMcpBrainServer(env, db);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const handler = createMcpHandler(server as any);
         return handler(request, env, ctx);
@@ -40,7 +40,7 @@ const oauthProvider = new OAuthProvider({
 
       // API routes (JWT cookie auth)
       if (url.pathname.startsWith("/api/")) {
-        const db = createDb(env.SUPABASE_DB_URL);
+        const db = createDb(env);
         await ensureCoreTypes(db, env);
         const apiResponse = await handleApiRequest(request, { db, env });
         if (apiResponse) return apiResponse;
@@ -93,7 +93,7 @@ export default {
   fetch: oauthProvider.fetch.bind(oauthProvider),
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    const db = createDb(env.SUPABASE_DB_URL);
+    const db = createDb(env);
     await ensureCoreTypes(db, env);
     ctx.waitUntil(runConsolidationPipeline(db, env));
   },

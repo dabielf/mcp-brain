@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { createDb } from "./database.js";
+import type { Database } from "./database.js";
 import type { Env } from "./env.js";
 import { createType, listTypes, updateType, deleteType } from "./types.js";
 import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, forgottenNodes, exploreConnections, batchUpdate } from "./nodes.js";
@@ -8,13 +8,12 @@ import { setSetting } from "./settings.js";
 import { listPlaybooks, loadPlaybook, managePlaybook } from "./playbooks.js";
 import { saveContext, loadContext, listContexts, clearContext, initContext } from "./context.js";
 
-export function createMcpBrainServer(env: Env) {
+export function createMcpBrainServer(env: Env, db: Database) {
   const server = new McpServer({
     name: "mcp-brain",
     version: "1.0.0",
     description: "The user's personal knowledge graph — a second brain that stores thoughts, tasks, people, resources, projects, and any other nodes with semantic search, auto-linking, and deduplication. Use these tools whenever the user asks about their own knowledge, memories, or tasks.",
   });
-  const db = createDb(env.SUPABASE_DB_URL);
 
   server.registerTool(
     "create_type",

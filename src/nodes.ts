@@ -99,70 +99,85 @@ async function hydrateResults(
   includeLinks: boolean,
   db: Database,
 ): Promise<SearchResult[]> {
-  const results = await Promise.all(rows.map(async (r) => {
-    const tagRows = await db
-      .select({ tagName: nodeTags.tagName })
-      .from(nodeTags)
-      .where(eq(nodeTags.nodeId, r.id));
-    const nodeTagNames = tagRows.map(t => t.tagName);
+  if (rows.length === 0) return [];
 
-    if (tagFilter && tagFilter.length > 0) {
-      if (!tagFilter.some(t => nodeTagNames.includes(t))) return null;
+  const rowIds = rows.map(r => r.id);
+
+  // Batch-load all tags in 1 query instead of N
+  const allTagRows = await db
+    .select({ nodeId: nodeTags.nodeId, tagName: nodeTags.tagName })
+    .from(nodeTags)
+    .where(inArray(nodeTags.nodeId, rowIds));
+
+  const tagsByNode = new Map<string, string[]>();
+  for (const t of allTagRows) {
+    const arr = tagsByNode.get(t.nodeId) ?? [];
+    arr.push(t.tagName);
+    tagsByNode.set(t.nodeId, arr);
+  }
+
+  // Batch-load all links in 2 queries if needed
+  let linksByNode = new Map<string, { id: string; type: string; label: string | null; summary: string; score: number }[]>();
+  if (includeLinks) {
+    const [linkedA, linkedB] = await Promise.all([
+      db.select({ nodeId: nodeLinks.nodeAId, id: nodeLinks.nodeBId, label: nodeLinks.label, score: nodeLinks.score })
+        .from(nodeLinks).where(inArray(nodeLinks.nodeAId, rowIds)),
+      db.select({ nodeId: nodeLinks.nodeBId, id: nodeLinks.nodeAId, label: nodeLinks.label, score: nodeLinks.score })
+        .from(nodeLinks).where(inArray(nodeLinks.nodeBId, rowIds)),
+    ]);
+
+    // Group by source node and collect all linked IDs
+    const linkMap = new Map<string, { id: string; label: string | null; score: number }[]>();
+    for (const l of [...linkedA, ...linkedB]) {
+      const arr = linkMap.get(l.nodeId) ?? [];
+      arr.push({ id: l.id, label: l.label, score: l.score ?? 0 });
+      linkMap.set(l.nodeId, arr);
     }
 
-    const links: { id: string; type: string; label: string | null; summary: string; score: number }[] = [];
+    // Collect all unique linked node IDs for batch fetch
+    const allLinkedIds = new Set<string>();
+    for (const links of linkMap.values()) {
+      for (const l of links) allLinkedIds.add(l.id);
+    }
 
-    if (includeLinks) {
-      const linkedA = await db
-        .select({ id: nodeLinks.nodeBId, label: nodeLinks.label, score: nodeLinks.score })
-        .from(nodeLinks)
-        .where(eq(nodeLinks.nodeAId, r.id));
+    if (allLinkedIds.size > 0) {
+      const [linkedNodes, typeRows] = await Promise.all([
+        db.select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+          .from(nodes).where(inArray(nodes.id, [...allLinkedIds])),
+        db.select({ name: nodeTypes.name, schema: nodeTypes.schema })
+          .from(nodeTypes),
+      ]);
 
-      const linkedB = await db
-        .select({ id: nodeLinks.nodeAId, label: nodeLinks.label, score: nodeLinks.score })
-        .from(nodeLinks)
-        .where(eq(nodeLinks.nodeBId, r.id));
+      const nodeMap = new Map(linkedNodes.map(n => [n.id, n]));
+      const typeSchemas = Object.fromEntries(typeRows.map(t => [t.name, t.schema as Record<string, unknown>]));
 
-      const linkedIds = [...linkedA, ...linkedB];
-      linkedIds.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-      const cappedLinks = linkedIds.length > 10
-        ? linkedIds.filter(l => (l.score ?? 0) >= 0.4).slice(0, 10)
-        : linkedIds;
+      for (const [sourceId, rawLinks] of linkMap) {
+        rawLinks.sort((a, b) => b.score - a.score);
+        const capped = rawLinks.length > 10 ? rawLinks.filter(l => l.score >= 0.4).slice(0, 10) : rawLinks;
 
-      if (cappedLinks.length > 0) {
-        const linkedNodes = await db
-          .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
-          .from(nodes)
-          .where(inArray(nodes.id, cappedLinks.map(l => l.id)));
-
-        const linkedTypes = [...new Set(linkedNodes.map(n => n.type))];
-        const typeRows = await db
-          .select({ name: nodeTypes.name, schema: nodeTypes.schema })
-          .from(nodeTypes)
-          .where(inArray(nodeTypes.name, linkedTypes));
-        const typeSchemas = Object.fromEntries(typeRows.map(t => [t.name, t.schema as Record<string, unknown>]));
-
-        for (const ln of linkedNodes) {
-          const linkInfo = cappedLinks.find(l => l.id === ln.id);
+        const hydrated: typeof linksByNode extends Map<string, infer V> ? V : never = [];
+        for (const l of capped) {
+          const ln = nodeMap.get(l.id);
+          if (!ln) continue;
           const schema = typeSchemas[ln.type] ?? {};
           const primary = getPrimaryField(schema);
           const meta = ln.metadata as Record<string, unknown>;
           const primaryVal = primary ? String(meta[primary] ?? "") : JSON.stringify(meta);
           const summary = primaryVal.length > 100 ? primaryVal.slice(0, 100) + "..." : primaryVal;
-          links.push({
-            id: ln.id,
-            type: ln.type,
-            label: linkInfo?.label ?? null,
-            summary,
-            score: linkInfo?.score ?? 0,
-          });
+          hydrated.push({ id: ln.id, type: ln.type, label: l.label, summary, score: l.score });
         }
-
-        links.sort((a, b) => b.score - a.score);
+        linksByNode.set(sourceId, hydrated);
       }
     }
+  }
 
-    return {
+  const results: SearchResult[] = [];
+  for (const r of rows) {
+    const nodeTagNames = tagsByNode.get(r.id) ?? [];
+    if (tagFilter && tagFilter.length > 0) {
+      if (!tagFilter.some(t => nodeTagNames.includes(t))) continue;
+    }
+    results.push({
       id: r.id,
       type: r.type,
       metadata: r.metadata as Record<string, unknown>,
@@ -172,24 +187,18 @@ async function hydrateResults(
       access_count: r.accessCount,
       last_accessed: r.lastAccessed?.toISOString() ?? null,
       importance: r.importance ?? null,
-      links,
-    };
-  }));
-
-  const filtered = results.filter((r): r is NonNullable<typeof r> => r !== null);
-
-  // Bump access count for returned nodes (fire-and-forget)
-  const returnedIds = filtered.map(r => r.id);
-  if (returnedIds.length > 0) {
-    await db.update(nodes)
-      .set({
-        accessCount: sql`${nodes.accessCount} + 1`,
-        lastAccessed: sql`NOW()`,
-      })
-      .where(inArray(nodes.id, returnedIds));
+      links: linksByNode.get(r.id) ?? [],
+    });
   }
 
-  return filtered;
+  // Bump access count (fire-and-forget)
+  if (results.length > 0) {
+    await db.update(nodes)
+      .set({ accessCount: sql`${nodes.accessCount} + 1`, lastAccessed: sql`NOW()` })
+      .where(inArray(nodes.id, results.map(r => r.id)));
+  }
+
+  return results;
 }
 
 export async function searchNodes(
@@ -508,68 +517,65 @@ export async function getStats(
     totalNodes += row.count;
   }
 
-  // Status breakdowns for types that have them
-  const statusBreakdown: Record<string, Record<string, number>> = {};
+  // Build all breakdown queries in parallel
+  const breakdownPromises: { typeName: string; field: string; fieldDef: any; promise: Promise<{ val: string; count: number }[]> }[] = [];
 
-  // Semi-dynamic: for each core type with nodes, find boolean/enum fields
   for (const [typeName, def] of Object.entries(CORE_TYPES)) {
     if (!nodesByType[typeName]) continue;
-
     for (const [field, fieldDef] of Object.entries(def.schema)) {
       if (fieldDef.primary) continue;
-
-      if (fieldDef.type === "boolean") {
-        const rows = await db
-          .select({
-            val: sql<string>`COALESCE(${nodes.metadata}->>'${sql.raw(field)}', '${sql.raw(String(fieldDef.default ?? "false"))}')`,
-            count: count(),
-          })
-          .from(nodes)
-          .where(eq(nodes.type, typeName))
-          .groupBy(sql`COALESCE(${nodes.metadata}->>'${sql.raw(field)}', '${sql.raw(String(fieldDef.default ?? "false"))}')`);
-
-        const breakdown: Record<string, number> = {};
-        for (const r of rows) {
-          const label = r.val === "true" ? field : `not_${field}`;
-          breakdown[label] = (breakdown[label] ?? 0) + r.count;
-        }
-        if (!statusBreakdown[typeName]) statusBreakdown[typeName] = {};
-        Object.assign(statusBreakdown[typeName], breakdown);
-      }
-
-      if (fieldDef.type === "enum" && fieldDef.values) {
-        const rows = await db
-          .select({
-            val: sql<string>`COALESCE(${nodes.metadata}->>'${sql.raw(field)}', '${sql.raw(String(fieldDef.default ?? "unknown"))}')`,
-            count: count(),
-          })
-          .from(nodes)
-          .where(eq(nodes.type, typeName))
-          .groupBy(sql`COALESCE(${nodes.metadata}->>'${sql.raw(field)}', '${sql.raw(String(fieldDef.default ?? "unknown"))}')`);
-
-        const breakdown: Record<string, number> = {};
-        for (const r of rows) breakdown[r.val] = r.count;
-        if (!statusBreakdown[typeName]) statusBreakdown[typeName] = {};
-        Object.assign(statusBreakdown[typeName], breakdown);
+      if (fieldDef.type === "boolean" || (fieldDef.type === "enum" && fieldDef.values)) {
+        const defaultVal = fieldDef.type === "boolean" ? String(fieldDef.default ?? "false") : String(fieldDef.default ?? "unknown");
+        breakdownPromises.push({
+          typeName, field, fieldDef,
+          promise: db
+            .select({
+              val: sql<string>`COALESCE(${nodes.metadata}->>'${sql.raw(field)}', '${sql.raw(defaultVal)}')`,
+              count: count(),
+            })
+            .from(nodes)
+            .where(eq(nodes.type, typeName))
+            .groupBy(sql`COALESCE(${nodes.metadata}->>'${sql.raw(field)}', '${sql.raw(defaultVal)}')`),
+        });
       }
     }
   }
 
-  // Special case: thought insight/regular (tag-based, not metadata)
+  // Fire all breakdown queries + insight count + link/tag counts in parallel
+  const insightPromise = nodesByType["thought"]
+    ? db.select({ count: count() }).from(nodes)
+        .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
+        .where(and(eq(nodes.type, "thought"), eq(nodeTags.tagName, "insight")))
+    : Promise.resolve([{ count: 0 }]);
+
+  const [breakdownResults, [insightRow], [linkCount], [tagCount]] = await Promise.all([
+    Promise.all(breakdownPromises.map(p => p.promise)),
+    insightPromise,
+    db.select({ count: count() }).from(nodeLinks),
+    db.select({ count: count() }).from(tags),
+  ]);
+
+  const statusBreakdown: Record<string, Record<string, number>> = {};
+  for (let i = 0; i < breakdownPromises.length; i++) {
+    const { typeName, field, fieldDef } = breakdownPromises[i]!;
+    const rows = breakdownResults[i]!;
+    if (!statusBreakdown[typeName]) statusBreakdown[typeName] = {};
+    if (fieldDef.type === "boolean") {
+      for (const r of rows) {
+        const label = r.val === "true" ? field : `not_${field}`;
+        statusBreakdown[typeName][label] = (statusBreakdown[typeName][label] ?? 0) + r.count;
+      }
+    } else {
+      for (const r of rows) statusBreakdown[typeName][r.val] = r.count;
+    }
+  }
+
   if (nodesByType["thought"]) {
-    const [insightRow] = await db
-      .select({ count: count() })
-      .from(nodes)
-      .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
-      .where(and(eq(nodes.type, "thought"), eq(nodeTags.tagName, "insight")));
     const insightCount = insightRow?.count ?? 0;
     if (!statusBreakdown["thought"]) statusBreakdown["thought"] = {};
     statusBreakdown["thought"].insight = insightCount;
     statusBreakdown["thought"].regular = (nodesByType["thought"] ?? 0) - insightCount;
   }
-
-  const [linkCount] = await db.select({ count: count() }).from(nodeLinks);
-  const [tagCount] = await db.select({ count: count() }).from(tags);
 
   return {
     total_nodes: totalNodes,
@@ -662,21 +668,27 @@ export async function forgottenNodes(
     )
     .limit(limit);
 
-  const results = await Promise.all(rows.map(async (r) => {
-    const tagRows = await db
-      .select({ tagName: nodeTags.tagName })
-      .from(nodeTags)
-      .where(eq(nodeTags.nodeId, r.id));
+  // Batch-load tags for all results in 1 query
+  const rowIds = rows.map(r => r.id);
+  const allTagRows = rowIds.length > 0
+    ? await db.select({ nodeId: nodeTags.nodeId, tagName: nodeTags.tagName })
+        .from(nodeTags).where(inArray(nodeTags.nodeId, rowIds))
+    : [];
+  const tagsByNode = new Map<string, string[]>();
+  for (const t of allTagRows) {
+    const arr = tagsByNode.get(t.nodeId) ?? [];
+    arr.push(t.tagName);
+    tagsByNode.set(t.nodeId, arr);
+  }
 
-    return {
-      id: r.id,
-      type: r.type,
-      metadata: r.metadata as Record<string, unknown>,
-      tags: tagRows.map(t => t.tagName),
-      created_at: r.createdAt.toISOString(),
-      access_count: r.accessCount,
-      last_accessed: r.lastAccessed?.toISOString() ?? null,
-    };
+  const results = rows.map(r => ({
+    id: r.id,
+    type: r.type,
+    metadata: r.metadata as Record<string, unknown>,
+    tags: tagsByNode.get(r.id) ?? [],
+    created_at: r.createdAt.toISOString(),
+    access_count: r.accessCount,
+    last_accessed: r.lastAccessed?.toISOString() ?? null,
   }));
 
   return { results };

@@ -73,8 +73,19 @@ let seeded = false;
 
 export async function ensureCoreTypes(db: Database, env: Env): Promise<void> {
   if (seeded) return;
+
+  // Check KV cache first — avoids 7+ DB roundtrips on every request
+  const cached = await env.BRAIN_KV.get("CORE_TYPES_SEEDED");
+  if (cached) {
+    seeded = true;
+    return;
+  }
+
   await seedCoreTypes(db, env);
   seeded = true;
+
+  // Cache for 1 hour — matches cron interval
+  await env.BRAIN_KV.put("CORE_TYPES_SEEDED", "1", { expirationTtl: 3600 });
 }
 
 async function seedCoreTypes(db: Database, env: Env): Promise<void> {

@@ -1,5 +1,6 @@
 export interface Env {
   AI: Ai;
+  HYPERDRIVE: Hyperdrive;
   SUPABASE_DB_URL: string;
   BRAIN_API_KEY: string;
   GEMINI_API_KEY?: string;  // Optional — only needed when ai_provider = "gemini"

@@ -20,6 +20,12 @@
   "triggers": {
     "crons": ["0 * * * *"]
   },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "6e68a520192b494380215ea58e685fe1"
+    }
+  ],
   "observability": {
     "enabled": true
   },
