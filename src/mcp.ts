@@ -7,7 +7,7 @@ import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, up
 import { setSetting } from "./settings.js";
 import { listPlaybooks, loadPlaybook, managePlaybook } from "./playbooks.js";
 import { saveContext, loadContext, listContexts, clearContext, initContext } from "./context.js";
-import { createContext, getContext, updateContext, deleteContext, listContextsFn, searchContexts, rebuildInitCache, migrateToContexts, clearContextProposal } from "./contexts.js";
+import { createContext, getContext, updateContext, deleteContext, listContextsFn, searchContexts, rebuildInitCache, migrateToContexts, clearContextProposal, cleanupPersonFacets } from "./contexts.js";
 import { nodes } from "./schema.js";
 import { eq } from "drizzle-orm";
 
@@ -89,6 +89,34 @@ export function createMcpBrainServer(env: Env, db: Database) {
       const result = await createNode(type, metadata as Record<string, unknown>, tags, db, env);
       // Rebuild init cache when actions change so init_context stays fresh
       if (type === "action") rebuildInitCache(db, env).catch(() => {});
+
+      if (result.created) {
+        const meta = result.metadata as Record<string, unknown>;
+        const nodeName = (meta.name as string) ?? '';
+
+        if (type === 'person' && nodeName && !meta.is_user) {
+          const ctxName = `person:${nodeName.toLowerCase().trim().replace(/\s+/g, '-')}`;
+          const role = (meta.role as string) || (meta.context as string) || '';
+          createContext({
+            name: ctxName,
+            contextType: 'thematic',
+            content: `# ${nodeName}\n\n${role || 'Nouvelle personne ajoutée.'}`,
+            metadata: { source_node_type: 'person' },
+          }, db, env).catch(() => {});
+        }
+
+        if (type === 'project' && nodeName) {
+          const ctxName = `project:${nodeName.toLowerCase().trim().replace(/\s+/g, '-')}`;
+          const desc = (meta.description as string) || '';
+          createContext({
+            name: ctxName,
+            contextType: 'thematic',
+            content: `# ${nodeName}\n\n${desc || 'Nouveau projet.'}`,
+            metadata: { source_node_type: 'project' },
+          }, db, env).catch(() => {});
+        }
+      }
+
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
@@ -241,7 +269,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
   server.registerTool(
     "trigger_consolidation",
     {
-      description: "Manually trigger the consolidation pipeline — scores node importance, detects cross-cutting insights, and enriches anchor nodes (person, project, resource, insights) with new material. Normally runs hourly via cron.",
+      description: "Run the consolidation pipeline manually: scores node importance, detects cross-cutting insights, and proposes context updates based on new nodes and insights. Normally runs hourly via cron.",
     },
     async () => {
       const { runConsolidationPipeline } = await import("./consolidation.js");
@@ -489,8 +517,9 @@ export function createMcpBrainServer(env: Env, db: Database) {
       },
     },
     async ({ playbook }) => {
-      // Lazy one-time migration from old system
+      // Lazy one-time migrations
       await migrateToContexts(db, env).catch(() => {});
+      await cleanupPersonFacets(db, env).catch(() => {});
 
       const result = await initContext(playbook ?? null, db, env);
       if (result.playbook) {
