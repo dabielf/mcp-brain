@@ -14,7 +14,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
   const server = new McpServer({
     name: "mcp-brain",
     version: "1.0.0",
-    description: "The user's personal knowledge graph — a second brain that stores thoughts, tasks, people, resources, projects, and any other nodes with semantic search, auto-linking, and deduplication. Use these tools whenever the user asks about their own knowledge, memories, or tasks.",
+    description: "The user's personal knowledge graph — a second brain that stores thoughts, tasks, people, resources, projects, and persistent context summaries. Features semantic search, deduplication, live-computed connections, and an automatic consolidation pipeline that detects patterns and maintains living context summaries. Use these tools whenever the user asks about their own knowledge, memories, or tasks.",
   });
 
   server.registerTool(
@@ -77,7 +77,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
   server.registerTool(
     "create_node",
     {
-      description: "Save something to the user's brain. Available core types: action, goal, thought, person, resource, project. Use list_types to see all types including custom ones. Auto-deduplicates, resolves tags, and auto-links to related nodes. Always share what was created (new vs deduped) so the user knows. For person nodes: include distinguishing context (role, relationship, how you met) — not just the name. If the response includes near_match, a similar person already exists and you should ask the user if it's the same person before proceeding.",
+      description: "Save something to the user's brain. Available core types: action, goal, thought, person, resource, project. Use list_types to see all types including custom ones. Auto-deduplicates and resolves tags. Automatically creates a context summary for new person and project nodes. Always share what was created (new vs deduped) so the user knows. For person nodes: include distinguishing context (role, relationship, how you met) — not just the name. If the response includes near_match, a similar person already exists and you should ask the user if it's the same person before proceeding.",
       inputSchema: {
         type: z.string().min(1).describe("Node type (must exist — use list_types to check, create_type to add)"),
         metadata: z.record(z.string(), z.unknown()).describe("Node data — must include the type's primary field (e.g. content, name, title)"),
@@ -129,7 +129,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
   server.registerTool(
     "search_nodes",
     {
-      description: "Search the user's personal knowledge graph. Core types: action, goal, thought, person, resource, project. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect. Also supports chronological browsing — use sort='newest' to find recent items. Trigger phrases: 'what did I save recently', 'what was I working on', 'show me recent'.",
+      description: "Search the user's personal knowledge graph. Core types: action, goal, thought, person, resource, project. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect. Also supports chronological browsing — use sort='newest' to find recent items. Also returns matching contexts (living summaries) alongside node results when a query is provided — contexts appear in the 'contexts' array of the response. Trigger phrases: 'what did I save recently', 'what was I working on', 'show me recent'.",
       inputSchema: {
         query: z.string().optional().describe("Search query (works in French and English). Optional when sort is 'newest' or 'oldest'"),
         type: z.string().optional().describe("Filter by node type"),
@@ -398,9 +398,8 @@ export function createMcpBrainServer(env: Env, db: Database) {
     {
       description:
         "Create, update, delete, list, or get persistent contexts — living summaries that serve as the agent's starting layer of knowledge. " +
-        "Types: 'personal' (user profile synthesis, always loaded), 'quick' (session handoff between agents — replaces manage_quick_context), 'thematic' (project/topic summaries). " +
-        "All hot contexts are loaded at init. Consolidation proposes updates in pending_updates — review with user before accepting. " +
-        "To accept pending updates: read them, discuss with user, then call update with the merged content and pending_updates: null to clear. " +
+        "Three types: 'personal' (user profile synthesis, always loaded at init), 'quick' (session handoff between conversations), 'thematic' (project/topic summaries, auto-created for new person/project nodes). " +
+        "All hot contexts are loaded at init for instant access. The consolidation pipeline proposes updates via the pending_updates field — review them with the user, then merge accepted updates into the content and set pending_updates to null. " +
         "Trigger: 'save context', 'update context', 'create context for X', 'sync', 'what contexts exist', 'resume'.",
       inputSchema: {
         action: z.enum(["create", "update", "delete", "list", "get"]).describe("Operation to perform"),
@@ -476,7 +475,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
   server.registerTool(
     "init_context",
     {
-      description: "Initialize a conversation session. Call this once at the start of every conversation when the user says 'init', 'initialize', or 'check in'. Returns everything in one call: personal context (user profile synthesis), quick_contexts (session handoffs), hot_contexts (pinned/recent thematic contexts), pending actions, context_proposals (new contexts suggested by consolidation — review with user), and optionally a playbook. KV-cached for fast cold starts.",
+      description: "Initialize a conversation session. Call this once at the start of every conversation when the user says 'init', 'initialize', or 'check in'. Returns everything in one call from KV cache (instant): personal context (user profile), quick_contexts (session handoffs), hot_contexts (active project/topic summaries), actions (open tasks), context_proposals (new contexts suggested by consolidation — review with user), and optionally a playbook. If any context has pending_updates, review the consolidation's suggestions with the user.",
       inputSchema: {
         playbook: z.string().nullable().optional().default("daily-focus").describe("Playbook to load (default: 'daily-focus', null to skip)"),
       },
