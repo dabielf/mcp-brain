@@ -18,18 +18,17 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 ## Structure
 
 - `src/index.ts` — entry point: OAuth provider, MCP handler
-- `src/mcp.ts` — MCP server with 23 tools (trigger_consolidation, search with min_importance, set_setting with ai_provider, manage_context, init_context)
+- `src/mcp.ts` — MCP server with 22 tools (trigger_consolidation, search with min_importance, set_setting with ai_provider, manage_context, init_context)
 - `src/nodes.ts` — node CRUD, search, stats, consolidation
 - `src/types.ts` — node type CRUD
 - `src/dedup.ts` — 3-tier dedup (node types, nodes, tags)
 - `src/validation.ts` — metadata schema validation
 - `src/ai.ts` — AI provider abstraction: callLLM, callLLMForDedup, embed, Gemini REST client
-- `src/contexts.ts` — context CRUD, semantic search, KV init cache, migration
+- `src/contexts.ts` — context CRUD, semantic search, KV init cache, migration, initContext
 - `src/consolidation.ts` — hourly pipeline: importance scoring, cross-cutting insights, context updates
 - `src/auth.ts` — authentication helpers
 - `src/schema.ts` — Drizzle schema (7 tables with pgvector, prefixed mb_)
 - `src/database.ts` — Supabase connection
-- `src/context.ts` — initContext (KV-first), legacy quick context helpers (redirected to contexts.ts)
 - `src/env.ts` — Env interface, constants
 
 ## Design Philosophy
@@ -58,7 +57,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - **Context system**: persistent living summaries in `mb_contexts` (separate from nodes). Dual storage: DB for persistence/search, KV (`INIT:cache`) for instant init. Three types: personal (always hot), quick (handoff), thematic (projects/topics). Consolidation proposes `pending_updates`; agent reviews with user.
 - **KV-first init**: `init_context` reads one KV key for all hot contexts + open actions. Zero DB queries on warm path. Cache rebuilt on any context/action mutation.
 - `init_context` returns: `{personal, quick_contexts[], hot_contexts[], actions[], playbook}`. All from KV cache except playbook (DB).
-- Quick-context functions in `src/context.ts` still use legacy KV directly. New code should use `manage_context` instead. Legacy `CTX:` KV prefix kept for backward compat.
+- `initContext` lives in `src/contexts.ts` alongside the rest of the context system.
 
 ## Schema (7 tables)
 
@@ -70,15 +69,14 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - `mb_playbooks` — name (PK), description, content, embedding
 - `mb_contexts` — name (PK), context_type (personal|quick|thematic), content, pending_updates (jsonb), metadata (jsonb), embedding, last_touched, pinned (bool)
 
-## MCP Tools (23)
+## MCP Tools (22)
 
 Type management: create_type, list_types, update_type, delete_type
 Node CRUD: create_node, search_nodes (unified: nodes + contexts), update_node, delete_node, batch_update
 Graph: link_manager, explore_connections
 Discovery: list_tags, update_tag, forgotten_nodes, trigger_consolidation
 Utilities: get_stats, set_setting (timezone, ai_provider)
-Context: manage_context (replaces manage_quick_context for new usage)
-Session: manage_quick_context (legacy, redirects to manage_context), init_context
+Context: manage_context, init_context
 Playbooks: list_playbooks, load_playbook, manage_playbook
 
 ## Bindings (Env)

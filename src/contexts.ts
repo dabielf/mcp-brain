@@ -3,6 +3,7 @@ import type { Env } from "./env.js";
 import type { Database } from "./database.js";
 import { embed } from "./ai.js";
 import { contexts, nodes, nodeTags } from "./schema.js";
+import { loadPlaybook } from "./playbooks.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -303,5 +304,77 @@ export async function clearContextProposal(name: string, env: Env) {
   const proposals = JSON.parse(raw) as ContextProposal[];
   const filtered = proposals.filter(p => p.suggested_name !== name);
   await saveContextProposals(filtered, env);
+}
+
+// ---------------------------------------------------------------------------
+// Init Context
+// ---------------------------------------------------------------------------
+
+export interface InitResult {
+  personal: unknown | null;
+  quick_contexts: unknown[];
+  hot_contexts: unknown[];
+  actions: Array<{
+    id: string;
+    metadata: Record<string, unknown>;
+    tags: string[];
+    created_at: string;
+    importance: number | null;
+  }>;
+  context_proposals: unknown[];
+  playbook: { name: string; content: string } | null;
+}
+
+export async function initContext(
+  playbookName: string | null,
+  db: Database,
+  env: Env
+): Promise<InitResult> {
+  // KV-first: try cache + playbook in parallel
+  const playbookPromise = playbookName
+    ? loadPlaybook(playbookName, db).catch(() => null)
+    : Promise.resolve(null);
+
+  const [cache, playbook] = await Promise.all([
+    getInitCache(env),
+    playbookPromise,
+  ]);
+
+  // Cache hit — return immediately
+  if (cache) {
+    return {
+      personal: cache.personal,
+      quick_contexts: cache.quick,
+      hot_contexts: cache.hot,
+      actions: cache.actions.map(a => ({
+        id: a.id,
+        metadata: a.metadata,
+        tags: a.tags,
+        created_at: a.created_at,
+        importance: a.importance,
+      })),
+      context_proposals: cache.context_proposals ?? [],
+      playbook: playbook as { name: string; content: string } | null,
+    };
+  }
+
+  // Cache miss — rebuild then read
+  await rebuildInitCache(db, env);
+  const freshCache = await getInitCache(env);
+
+  return {
+    personal: freshCache?.personal ?? null,
+    quick_contexts: freshCache?.quick ?? [],
+    hot_contexts: freshCache?.hot ?? [],
+    actions: (freshCache?.actions ?? []).map(a => ({
+      id: a.id,
+      metadata: a.metadata,
+      tags: a.tags,
+      created_at: a.created_at,
+      importance: a.importance,
+    })),
+    context_proposals: freshCache?.context_proposals ?? [],
+    playbook: playbook as { name: string; content: string } | null,
+  };
 }
 
