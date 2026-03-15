@@ -413,7 +413,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
     },
     async ({ action, name, context_type, content, metadata, pinned, pending_updates }) => {
       if (action === "list") {
-        const rows = await listContextsFn(db, {
+        const rows = await listContextsFn(db, env, {
           contextType: context_type,
           pinned,
         });
@@ -422,8 +422,11 @@ export function createMcpBrainServer(env: Env, db: Database) {
 
       if (action === "get") {
         if (!name) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "name is required for get." }) }] };
-        const row = await getContext(name, db);
+        const row = await getContext(name, db, env);
         if (!row) return { content: [{ type: "text" as const, text: JSON.stringify({ error: `No context found with name "${name}".` }) }] };
+        // KV quick contexts return plain strings; DB rows return Date objects
+        const lastTouched = row.lastTouched instanceof Date ? row.lastTouched.toISOString() : row.lastTouched;
+        const createdAt = row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt;
         return { content: [{ type: "text" as const, text: JSON.stringify({
           name: row.name,
           context_type: row.contextType,
@@ -431,8 +434,8 @@ export function createMcpBrainServer(env: Env, db: Database) {
           metadata: row.metadata,
           pinned: row.pinned,
           pending_updates: row.pendingUpdates,
-          last_touched: row.lastTouched.toISOString(),
-          created_at: row.createdAt.toISOString(),
+          last_touched: lastTouched,
+          created_at: createdAt,
         }, null, 2) }] };
       }
 

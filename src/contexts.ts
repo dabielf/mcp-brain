@@ -41,6 +41,25 @@ const INIT_CACHE_KEY = "INIT:cache";
 // ---------------------------------------------------------------------------
 
 export async function createContext(input: ContextInput, db: Database, env: Env): Promise<{ name: string; created: boolean }> {
+  // Quick contexts are KV-only — no DB, no embedding
+  if (input.contextType === "quick") {
+    const existing = await env.BRAIN_KV.get(`CTX:${input.name}`);
+    if (existing) return { name: input.name, created: false };
+    const data = {
+      name: input.name,
+      contextType: "quick" as const,
+      content: input.content,
+      metadata: input.metadata ?? {},
+      pinned: false,
+      pendingUpdates: null,
+      lastTouched: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await env.BRAIN_KV.put(`CTX:${input.name}`, JSON.stringify(data));
+    return { name: input.name, created: true };
+  }
+
   // Check existence BEFORE insert so we can accurately report created: false on conflict
   const [pre] = await db.select({ name: contexts.name }).from(contexts).where(eq(contexts.name, input.name));
   if (pre) return { name: input.name, created: false };
@@ -64,7 +83,13 @@ export async function createContext(input: ContextInput, db: Database, env: Env)
   return { name: input.name, created: true };
 }
 
-export async function getContext(name: string, db: Database) {
+export async function getContext(name: string, db: Database, env: Env) {
+  // Quick contexts live in KV only
+  if (name.startsWith("quick:")) {
+    const raw = await env.BRAIN_KV.get(`CTX:${name}`);
+    return raw ? JSON.parse(raw) : null;
+  }
+
   const [row] = await db
     .select()
     .from(contexts)
@@ -78,6 +103,23 @@ export async function updateContext(
   db: Database,
   env: Env
 ): Promise<{ name: string; updated: boolean }> {
+  // Quick contexts live in KV only
+  if (name.startsWith("quick:")) {
+    const raw = await env.BRAIN_KV.get(`CTX:${name}`);
+    if (!raw) return { name, updated: false };
+    const existing = JSON.parse(raw);
+    const updated = {
+      ...existing,
+      content: updates.content ?? existing.content,
+      metadata: updates.metadata ? { ...existing.metadata, ...updates.metadata } : existing.metadata,
+      lastTouched: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    if (updates.pendingUpdates !== undefined) updated.pendingUpdates = updates.pendingUpdates;
+    await env.BRAIN_KV.put(`CTX:${name}`, JSON.stringify(updated));
+    return { name, updated: true };
+  }
+
   const [existing] = await db
     .select({ content: contexts.content, metadata: contexts.metadata })
     .from(contexts)
@@ -115,6 +157,14 @@ export async function updateContext(
 }
 
 export async function deleteContext(name: string, db: Database, env: Env): Promise<{ name: string; deleted: boolean }> {
+  // Quick contexts live in KV only
+  if (name.startsWith("quick:")) {
+    const existing = await env.BRAIN_KV.get(`CTX:${name}`);
+    if (!existing) return { name, deleted: false };
+    await env.BRAIN_KV.delete(`CTX:${name}`);
+    return { name, deleted: true };
+  }
+
   const [existing] = await db
     .select({ name: contexts.name })
     .from(contexts)
@@ -128,29 +178,64 @@ export async function deleteContext(name: string, db: Database, env: Env): Promi
 
 export async function listContextsFn(
   db: Database,
+  env: Env,
   filters?: { contextType?: string; pinned?: boolean }
 ): Promise<{ name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; lastTouched: string; createdAt: string }[]> {
-  const conditions = [];
-  if (filters?.contextType !== undefined) {
-    conditions.push(eq(contexts.contextType, filters.contextType));
-  }
-  if (filters?.pinned !== undefined) {
-    conditions.push(eq(contexts.pinned, filters.pinned));
+  // If filtering to quick only, skip DB entirely
+  const wantQuick = !filters?.contextType || filters.contextType === "quick";
+  const wantDb = !filters?.contextType || filters.contextType !== "quick";
+
+  // DB contexts (non-quick)
+  let dbResults: { name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; lastTouched: string; createdAt: string }[] = [];
+  if (wantDb) {
+    const conditions = [];
+    if (filters?.contextType !== undefined) {
+      conditions.push(eq(contexts.contextType, filters.contextType));
+    }
+    if (filters?.pinned !== undefined) {
+      conditions.push(eq(contexts.pinned, filters.pinned));
+    }
+
+    const rows = conditions.length > 0
+      ? await db.select().from(contexts).where(and(...conditions))
+      : await db.select().from(contexts);
+
+    dbResults = rows.map(r => ({
+      name: r.name,
+      contextType: r.contextType,
+      content: r.content,
+      metadata: r.metadata as Record<string, unknown>,
+      pinned: r.pinned,
+      lastTouched: r.lastTouched.toISOString(),
+      createdAt: r.createdAt.toISOString(),
+    }));
   }
 
-  const rows = conditions.length > 0
-    ? await db.select().from(contexts).where(and(...conditions))
-    : await db.select().from(contexts);
+  // KV quick contexts
+  let kvResults: typeof dbResults = [];
+  if (wantQuick) {
+    // pinned filter: quick contexts are never pinned, so if pinned=true skip
+    if (filters?.pinned !== true) {
+      const kvList = await env.BRAIN_KV.list({ prefix: "CTX:quick:" });
+      const kvContexts = await Promise.all(
+        kvList.keys.map(async (key) => {
+          const raw = await env.BRAIN_KV.get(key.name);
+          return raw ? JSON.parse(raw) : null;
+        })
+      );
+      kvResults = kvContexts.filter(Boolean).map((c: any) => ({
+        name: c.name,
+        contextType: c.contextType,
+        content: c.content,
+        metadata: c.metadata ?? {},
+        pinned: c.pinned ?? false,
+        lastTouched: c.lastTouched ?? c.updatedAt ?? "",
+        createdAt: c.createdAt ?? "",
+      }));
+    }
+  }
 
-  return rows.map(r => ({
-    name: r.name,
-    contextType: r.contextType,
-    content: r.content,
-    metadata: r.metadata as Record<string, unknown>,
-    pinned: r.pinned,
-    lastTouched: r.lastTouched.toISOString(),
-    createdAt: r.createdAt.toISOString(),
-  }));
+  return [...dbResults, ...kvResults];
 }
 
 // ---------------------------------------------------------------------------
@@ -199,12 +284,11 @@ export async function searchContexts(
 export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
   const cutoff = new Date(Date.now() - 72 * 60 * 60 * 1000); // 72h ago
 
-  // Parallel: hot contexts + open actions
-  const [hotRows, actionRows] = await Promise.all([
+  // Parallel: hot DB contexts (non-quick) + open actions + KV quick contexts
+  const [hotRows, actionRows, kvList] = await Promise.all([
     db.select().from(contexts).where(
       or(
         eq(contexts.contextType, "personal"),
-        eq(contexts.contextType, "quick"),
         eq(contexts.pinned, true),
         sql`${contexts.pendingUpdates} IS NOT NULL`,
         sql`${contexts.lastTouched} >= ${cutoff.toISOString()}`
@@ -220,7 +304,24 @@ export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
         )
       )
       .limit(20),
+    env.BRAIN_KV.list({ prefix: "CTX:quick:" }),
   ]);
+
+  // Fetch KV quick contexts
+  const kvQuickContexts = await Promise.all(
+    kvList.keys.map(async (key) => {
+      const raw = await env.BRAIN_KV.get(key.name);
+      return raw ? JSON.parse(raw) : null;
+    })
+  );
+  const quickRows = kvQuickContexts.filter(Boolean).map((c: any) => ({
+    name: c.name as string,
+    contextType: c.contextType as string,
+    content: c.content as string,
+    metadata: (c.metadata ?? {}) as Record<string, unknown>,
+    pinned: (c.pinned ?? false) as boolean,
+    lastTouched: (c.lastTouched ?? c.updatedAt ?? "") as string,
+  }));
 
   // Batch tag fetch for all action node IDs (avoid N+1)
   let actionsWithTags: InitCache["actions"] = [];
@@ -248,10 +349,9 @@ export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
     }));
   }
 
-  // Split hot contexts by type
+  // Split hot DB contexts by type
   const personal = hotRows.find(r => r.contextType === "personal") ?? null;
-  const quick = hotRows.filter(r => r.contextType === "quick");
-  const hot = hotRows.filter(r => r.contextType !== "personal" && r.contextType !== "quick");
+  const hot = hotRows.filter(r => r.contextType !== "personal");
 
   const toRow = (r: typeof hotRows[number]) => ({
     name: r.name,
@@ -268,7 +368,7 @@ export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
 
   const cache: InitCache = {
     personal: personal ? toRow(personal) : null,
-    quick: quick.map(toRow),
+    quick: quickRows,
     hot: hot.map(toRow),
     actions: actionsWithTags,
     context_proposals,

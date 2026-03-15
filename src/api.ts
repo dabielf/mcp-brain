@@ -148,11 +148,11 @@ export async function handleApiRequest(
 
   // Contexts
   if (path === "/api/contexts" && request.method === "GET") {
-    return json(await listContextsFn(ctx.db));
+    return json(await listContextsFn(ctx.db, ctx.env));
   }
   if (path.match(/^\/api\/contexts\/[^/]+$/) && request.method === "GET") {
     const name = decodeURIComponent(path.split("/").pop()!);
-    const row = await getContext(name, ctx.db);
+    const row = await getContext(name, ctx.db, ctx.env);
     if (!row) return json({ error: "Not found" }, 404);
     return json(row);
   }
