@@ -454,3 +454,16 @@ export async function migrateToContexts(db: Database, env: Env): Promise<{ migra
   await setSetting("contexts_migrated", true, db, env);
   return { migrated: true };
 }
+
+export async function cleanupPersonFacets(db: Database, env: Env): Promise<void> {
+  const done = await getSetting<boolean>('facets_cleaned', db, env);
+  if (done) return;
+
+  await db.update(nodes).set({
+    metadata: sql`${nodes.metadata} - 'identité' - 'préférences' - 'projets' - 'relations'`,
+  }).where(
+    sql`${nodes.type} = 'person' AND (${nodes.metadata}->>'is_user')::boolean = true`
+  );
+
+  await setSetting('facets_cleaned', true, db, env);
+}
