@@ -282,6 +282,10 @@ Rules:
 
 // ── Step 3: Context Updates ──────────────────────────────────────────────────
 
+function extractTagFromContextName(name: string): string | null {
+  return name.includes(':') ? name.split(':')[1]!.toLowerCase() : null;
+}
+
 export async function stepContexts(
   db: Database,
   env: Env
@@ -305,11 +309,29 @@ export async function stepContexts(
   const ctxWithEmbedding = ctxRows.filter((c) => c.embedding !== null);
   if (ctxWithEmbedding.length === 0) return { contexts_updated: 0 };
 
-  // 2. Parallelize vector searches: for each context find new related nodes
+  // 2. Dual-source search: insights by tags + raw nodes by semantic search
   const searchResults = await Promise.all(
     ctxWithEmbedding.map(async (ctx) => {
+      // Source 1: Insights tagged with the context's tag (deterministic, high priority)
+      const tag = extractTagFromContextName(ctx.name);
+      const insightQuery = tag
+        ? db.select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+            .from(nodes)
+            .innerJoin(nodeTags, eq(nodeTags.nodeId, nodes.id))
+            .where(and(
+              eq(nodeTags.tagName, tag),
+              eq(nodes.type, 'thought'),
+              sql`EXISTS (SELECT 1 FROM mb_node_tags t2 WHERE t2.node_id = ${nodes.id} AND t2.tag_name = 'insight')`,
+              ctx.updatedAt
+                ? gt(nodes.createdAt, ctx.updatedAt)
+                : sql`true`
+            ))
+            .limit(10)
+        : Promise.resolve([]);
+
+      // Source 2: Raw nodes by semantic search (excludes insights to avoid double-counting)
       const distanceExpr = cosineDistance(nodes.embedding, ctx.embedding as number[]);
-      const relatedNodes = await db
+      const semanticQuery = db
         .select({
           id: nodes.id,
           type: nodes.type,
@@ -319,6 +341,7 @@ export async function stepContexts(
         .where(
           and(
             sql`${distanceExpr} < 0.5`,
+            sql`NOT EXISTS (SELECT 1 FROM mb_node_tags t2 WHERE t2.node_id = ${nodes.id} AND t2.tag_name = 'insight')`,
             ctx.updatedAt
               ? sql`${nodes.createdAt} > ${ctx.updatedAt.toISOString()}::timestamptz`
               : sql`true`
@@ -326,21 +349,36 @@ export async function stepContexts(
         )
         .orderBy(distanceExpr)
         .limit(20);
-      return { ctx, relatedNodes };
+
+      const [insights, rawNodes] = await Promise.all([insightQuery, semanticQuery]);
+      return { ctx, insights, rawNodes };
     })
   );
 
-  // 3. Filter to contexts that have related new nodes
-  const relevant = searchResults.filter((r) => r.relatedNodes.length > 0);
+  // 3. Filter to contexts that have at least one source with results
+  const relevant = searchResults.filter((r) => r.insights.length > 0 || r.rawNodes.length > 0);
   if (relevant.length === 0) return { contexts_updated: 0 };
 
-  // 4. Build a single batch LLM prompt
+  // 4. Build a single batch LLM prompt with dual sources
   const contextBlocks = relevant
-    .map(({ ctx, relatedNodes }) => {
-      const nodesText = relatedNodes
-        .map((n) => `  - [${n.type}] ${JSON.stringify(n.metadata).slice(0, 300)}`)
-        .join("\n");
-      return `### Context: "${ctx.name}" (${ctx.contextType})\nCurrent content: ${ctx.content.slice(0, 500)}\nNew related nodes:\n${nodesText}`;
+    .map(({ ctx, insights, rawNodes }) => {
+      let block = `### Context: "${ctx.name}" (${ctx.contextType})\nCurrent: ${ctx.content.slice(0, 500)}`;
+
+      if (insights.length > 0) {
+        const insightsText = insights
+          .map((n) => `  - ${JSON.stringify(n.metadata).slice(0, 300)}`)
+          .join("\n");
+        block += `\n\n**Key Insights (distilled knowledge — high weight):**\n${insightsText}`;
+      }
+
+      if (rawNodes.length > 0) {
+        const nodesText = rawNodes
+          .map((n) => `  - [${n.type}] ${JSON.stringify(n.metadata).slice(0, 300)}`)
+          .join("\n");
+        block += `\n\n**Recent Activity (raw notes — supporting context):**\n${nodesText}`;
+      }
+
+      return block;
     })
     .join("\n\n");
 
@@ -348,7 +386,7 @@ export async function stepContexts(
     [
       {
         role: "system",
-        content: `You maintain living context summaries. For each context below, suggest updates based on new information. Return a JSON object where keys are context names and values are arrays of suggestions (each with a "content" field). Only suggest genuinely new info. Use empty array [] for contexts with nothing to update.
+        content: `You maintain living context summaries. For each context below, suggest updates based on new information. Insights are distilled patterns — weigh them heavily. Recent activity provides supporting details. Return a JSON object where keys are context names and values are arrays of suggestions (each with a "content" field). Only suggest genuinely new info. Use empty array [] for contexts with nothing to update.
 
 Write suggestions in Markdown format (use headers, lists, bold for emphasis). Each suggestion should be a self-contained paragraph or section that can be integrated into the existing Markdown-formatted context.
 
