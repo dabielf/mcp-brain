@@ -384,7 +384,7 @@ export async function migrateToContexts(db: Database, env: Env): Promise<{ migra
       [
         {
           role: "system",
-          content: "You summarize a set of knowledge graph nodes into a concise project context. Respond with 2-4 sentences covering what the project is, its current state, and key entities involved. Plain text, no JSON.",
+          content: "You summarize a set of knowledge graph nodes into a concise project context. Write in Markdown format: use a short ## heading for the project name, then bullet points or short paragraphs covering what the project is, its current state, and key entities involved. No JSON.",
         },
         {
           role: "user",

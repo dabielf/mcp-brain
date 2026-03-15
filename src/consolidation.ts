@@ -632,6 +632,8 @@ export async function stepContexts(
         role: "system",
         content: `You maintain living context summaries. For each context below, suggest updates based on new information. Return a JSON object where keys are context names and values are arrays of suggestions (each with a "content" field). Only suggest genuinely new info. Use empty array [] for contexts with nothing to update.
 
+Write suggestions in Markdown format (use headers, lists, bold for emphasis). Each suggestion should be a self-contained paragraph or section that can be integrated into the existing Markdown-formatted context.
+
 Format: {"context-name": [{"content": "..."}], ...}`,
       },
       { role: "user", content: contextBlocks },

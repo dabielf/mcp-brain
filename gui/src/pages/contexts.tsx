@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import ReactMarkdown from "react-markdown";
 import { api, type ContextSummary, type ContextDetail } from "@/lib/api";
 import { useQuery, invalidateQueries } from "@/lib/store";
 import { relativeTime, truncate } from "@/lib/constants";
@@ -264,8 +265,32 @@ function ContextDetailView({
               <label className="text-[11px] uppercase tracking-wider text-[#6e6a78] font-medium mb-2 block">
                 Content
               </label>
-              <div className="text-sm text-[#ece9f1] whitespace-pre-wrap leading-relaxed">
-                {ctx.content}
+              <div className="markdown-content text-sm text-[#ece9f1] leading-relaxed">
+                <ReactMarkdown
+                  components={{
+                    h1: ({ children }) => <h1 className="text-lg font-bold text-[#d4a04a] mt-4 mb-2 first:mt-0">{children}</h1>,
+                    h2: ({ children }) => <h2 className="text-base font-semibold text-[#d4a04a] mt-3 mb-1.5 first:mt-0">{children}</h2>,
+                    h3: ({ children }) => <h3 className="text-sm font-semibold text-[#c8bfd8] mt-2 mb-1 first:mt-0">{children}</h3>,
+                    p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
+                    ul: ({ children }) => <ul className="list-disc list-inside mb-2 space-y-0.5 pl-2">{children}</ul>,
+                    ol: ({ children }) => <ol className="list-decimal list-inside mb-2 space-y-0.5 pl-2">{children}</ol>,
+                    li: ({ children }) => <li className="text-[#ece9f1]">{children}</li>,
+                    strong: ({ children }) => <strong className="font-semibold text-[#ece9f1]">{children}</strong>,
+                    em: ({ children }) => <em className="italic text-[#c8bfd8]">{children}</em>,
+                    code: ({ children, className }) =>
+                      className ? (
+                        <code className="block bg-[#100f14] border border-[#2e2a38] rounded-md p-3 text-xs font-[family-name:var(--font-mono)] text-[#ece9f1] overflow-x-auto my-2">{children}</code>
+                      ) : (
+                        <code className="bg-[#100f14] border border-[#2e2a38] rounded px-1 py-0.5 text-xs font-[family-name:var(--font-mono)] text-[#e5b35a]">{children}</code>
+                      ),
+                    pre: ({ children }) => <pre className="my-2">{children}</pre>,
+                    a: ({ href, children }) => <a href={href} className="text-[#d4a04a] hover:text-[#e5b35a] underline underline-offset-2" target="_blank" rel="noreferrer">{children}</a>,
+                    blockquote: ({ children }) => <blockquote className="border-l-2 border-[#d4a04a]/40 pl-3 italic text-[#9d99a8] my-2">{children}</blockquote>,
+                    hr: () => <hr className="border-[#2e2a38] my-3" />,
+                  }}
+                >
+                  {ctx.content}
+                </ReactMarkdown>
               </div>
             </div>
 
@@ -277,16 +302,40 @@ function ContextDetailView({
                   Pending Updates ({pendingUpdates.length})
                 </label>
                 <div className="space-y-2">
-                  {pendingUpdates.map((update, i) => (
-                    <div
-                      key={i}
-                      className="bg-amber-400/5 border border-amber-400/20 rounded-md p-3 text-sm text-[#ece9f1]"
-                    >
-                      {typeof update === "string"
-                        ? update
-                        : JSON.stringify(update, null, 2)}
-                    </div>
-                  ))}
+                  {pendingUpdates.map((update, i) => {
+                    const content = typeof update === "string"
+                      ? update
+                      : (update as Record<string, unknown>)?.content as string | undefined;
+                    return (
+                      <div
+                        key={i}
+                        className="bg-amber-400/5 border border-amber-400/20 rounded-md p-3 text-sm text-[#ece9f1]"
+                      >
+                        {content != null ? (
+                          <div className="markdown-content leading-relaxed">
+                            <ReactMarkdown
+                              components={{
+                                h1: ({ children }) => <h1 className="text-base font-bold text-[#d4a04a] mt-3 mb-1 first:mt-0">{children}</h1>,
+                                h2: ({ children }) => <h2 className="text-sm font-semibold text-[#d4a04a] mt-2 mb-1 first:mt-0">{children}</h2>,
+                                h3: ({ children }) => <h3 className="text-sm font-semibold text-[#c8bfd8] mt-2 mb-0.5 first:mt-0">{children}</h3>,
+                                p: ({ children }) => <p className="mb-1.5 last:mb-0">{children}</p>,
+                                ul: ({ children }) => <ul className="list-disc list-inside mb-1.5 space-y-0.5 pl-2">{children}</ul>,
+                                ol: ({ children }) => <ol className="list-decimal list-inside mb-1.5 space-y-0.5 pl-2">{children}</ol>,
+                                li: ({ children }) => <li className="text-[#ece9f1]">{children}</li>,
+                                strong: ({ children }) => <strong className="font-semibold text-[#ece9f1]">{children}</strong>,
+                                em: ({ children }) => <em className="italic text-[#c8bfd8]">{children}</em>,
+                                code: ({ children }) => <code className="bg-[#100f14] rounded px-1 py-0.5 text-xs font-[family-name:var(--font-mono)] text-[#e5b35a]">{children}</code>,
+                              }}
+                            >
+                              {content}
+                            </ReactMarkdown>
+                          </div>
+                        ) : (
+                          <pre className="text-xs whitespace-pre-wrap font-[family-name:var(--font-mono)]">{JSON.stringify(update, null, 2)}</pre>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
                 <p className="text-[10px] text-[#6e6a78] mt-1.5">
                   These updates are applied by agents via MCP, not from the GUI.
