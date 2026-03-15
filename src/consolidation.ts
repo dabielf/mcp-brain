@@ -1,11 +1,12 @@
-import { eq, sql, isNull, inArray, and } from "drizzle-orm";
+import { eq, sql, isNull, inArray, and, or, cosineDistance } from "drizzle-orm";
 import type { Env } from "./env.js";
 import type { Database } from "./database.js";
-import { nodes, nodeTypes, nodeTags, tags as tagsTable } from "./schema.js";
+import { nodes, nodeTypes, nodeTags, tags as tagsTable, contexts } from "./schema.js";
 import { callLLM, embed, cleanJsonResponse } from "./ai.js";
 import { getSetting, setSetting } from "./settings.js";
 import { buildEmbedText } from "./validation.js";
 import { CORE_TYPES } from "./core-types.js";
+import { rebuildInitCache } from "./contexts.js";
 
 const CONSOLIDATION_THRESHOLD = 3;
 const MAX_ANCHORS_PER_RUN = 5;
@@ -561,6 +562,122 @@ Rules:
     .where(eq(nodes.id, anchor.id));
 }
 
+// ── Step 3: Context Updates ──────────────────────────────────────────────────
+
+export async function stepContexts(
+  db: Database,
+  env: Env
+): Promise<{ contexts_updated: number }> {
+  // 1. Fetch all thematic + personal contexts with embeddings
+  const ctxRows = await db
+    .select({
+      name: contexts.name,
+      contextType: contexts.contextType,
+      content: contexts.content,
+      pendingUpdates: contexts.pendingUpdates,
+      embedding: contexts.embedding,
+      updatedAt: contexts.updatedAt,
+    })
+    .from(contexts)
+    .where(or(eq(contexts.contextType, "thematic"), eq(contexts.contextType, "personal")));
+
+  if (ctxRows.length === 0) return { contexts_updated: 0 };
+
+  // Only contexts that have an embedding
+  const ctxWithEmbedding = ctxRows.filter((c) => c.embedding !== null);
+  if (ctxWithEmbedding.length === 0) return { contexts_updated: 0 };
+
+  // 2. Parallelize vector searches: for each context find new related nodes
+  const searchResults = await Promise.all(
+    ctxWithEmbedding.map(async (ctx) => {
+      const distanceExpr = cosineDistance(nodes.embedding, ctx.embedding as number[]);
+      const relatedNodes = await db
+        .select({
+          id: nodes.id,
+          type: nodes.type,
+          metadata: nodes.metadata,
+        })
+        .from(nodes)
+        .where(
+          and(
+            sql`${distanceExpr} < 0.5`,
+            ctx.updatedAt
+              ? sql`${nodes.createdAt} > ${ctx.updatedAt.toISOString()}::timestamptz`
+              : sql`true`
+          )
+        )
+        .orderBy(distanceExpr)
+        .limit(20);
+      return { ctx, relatedNodes };
+    })
+  );
+
+  // 3. Filter to contexts that have related new nodes
+  const relevant = searchResults.filter((r) => r.relatedNodes.length > 0);
+  if (relevant.length === 0) return { contexts_updated: 0 };
+
+  // 4. Build a single batch LLM prompt
+  const contextBlocks = relevant
+    .map(({ ctx, relatedNodes }) => {
+      const nodesText = relatedNodes
+        .map((n) => `  - [${n.type}] ${JSON.stringify(n.metadata).slice(0, 300)}`)
+        .join("\n");
+      return `### Context: "${ctx.name}" (${ctx.contextType})\nCurrent content: ${ctx.content.slice(0, 500)}\nNew related nodes:\n${nodesText}`;
+    })
+    .join("\n\n");
+
+  const raw = await callLLM(
+    [
+      {
+        role: "system",
+        content: `You maintain living context summaries. For each context below, suggest updates based on new information. Return a JSON object where keys are context names and values are arrays of suggestions (each with a "content" field). Only suggest genuinely new info. Use empty array [] for contexts with nothing to update.
+
+Format: {"context-name": [{"content": "..."}], ...}`,
+      },
+      { role: "user", content: contextBlocks },
+    ],
+    1000,
+    env,
+    db
+  );
+
+  // 5. Parse and apply suggestions
+  let contextsUpdated = 0;
+  try {
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return { contexts_updated: 0 };
+
+    const parsed = JSON.parse(jsonMatch[0]) as Record<string, { content: string }[]>;
+
+    const updatePromises = relevant
+      .map(async ({ ctx }) => {
+        const suggestions = parsed[ctx.name];
+        if (!suggestions || suggestions.length === 0) return false;
+
+        const existing = (ctx.pendingUpdates ?? []) as { content: string }[];
+        const merged = [...existing, ...suggestions];
+
+        await db
+          .update(contexts)
+          .set({ pendingUpdates: merged })
+          .where(eq(contexts.name, ctx.name));
+        return true;
+      });
+
+    const results = await Promise.all(updatePromises);
+    contextsUpdated = results.filter(Boolean).length;
+  } catch {
+    console.log(JSON.stringify({ event: "consolidation", step: "contexts", error: "parse_failed" }));
+  }
+
+  // 6. Rebuild init cache if anything changed
+  if (contextsUpdated > 0) {
+    await rebuildInitCache(db, env);
+  }
+
+  return { contexts_updated: contextsUpdated };
+}
+
 export async function getPipelineHistory(env: Env): Promise<unknown[]> {
   const list = await env.BRAIN_KV.list({ prefix: "PIPELINE:" });
   const runs = await Promise.all(
@@ -582,6 +699,7 @@ export async function runConsolidationPipeline(
   step1?: { scored: number };
   step2a?: { insights_created: number };
   step2b?: { anchors_consolidated: string[] };
+  step3?: { contexts_updated: number };
   ms: number;
 }> {
   const t0 = Date.now();
@@ -610,11 +728,15 @@ export async function runConsolidationPipeline(
     const step2b = await stepConsolidate(db, env, step2a.processed_ids, step2a.insight_ids);
     console.log(JSON.stringify({ event: "consolidation", step: "consolidate", result: step2b }));
 
+    const step3 = await stepContexts(db, env);
+    console.log(JSON.stringify({ event: "consolidation", step: "contexts", result: step3 }));
+
     const result = {
       skipped: false,
       step1,
       step2a: { insights_created: step2a.insights_created },
       step2b,
+      step3,
       ms: Date.now() - t0,
     };
 
