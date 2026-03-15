@@ -7,6 +7,9 @@ import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, up
 import { setSetting } from "./settings.js";
 import { listPlaybooks, loadPlaybook, managePlaybook } from "./playbooks.js";
 import { saveContext, loadContext, listContexts, clearContext, initContext } from "./context.js";
+import { createContext, getContext, updateContext, deleteContext, listContextsFn, searchContexts, rebuildInitCache, migrateToContexts } from "./contexts.js";
+import { nodes } from "./schema.js";
+import { eq } from "drizzle-orm";
 
 export function createMcpBrainServer(env: Env, db: Database) {
   const server = new McpServer({
@@ -84,6 +87,8 @@ export function createMcpBrainServer(env: Env, db: Database) {
     },
     async ({ type, metadata, tags }) => {
       const result = await createNode(type, metadata as Record<string, unknown>, tags, db, env);
+      // Rebuild init cache when actions change so init_context stays fresh
+      if (type === "action") rebuildInitCache(db, env).catch(() => {});
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
@@ -107,8 +112,18 @@ export function createMcpBrainServer(env: Env, db: Database) {
       if (sort === "relevance" && !query) {
         return { content: [{ type: "text", text: JSON.stringify({ error: "A query is required when sort is 'relevance'. Provide a search query or use sort='newest' to browse chronologically." }) }] };
       }
-      const result = await searchNodes(query ?? null, type ?? null, tags ?? null, limit, include_links, sort, since ?? null, min_importance ?? null, db, env);
-      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+      const [nodeResults, contextMatches] = await Promise.all([
+        searchNodes(query ?? null, type ?? null, tags ?? null, limit, include_links, sort, since ?? null, min_importance ?? null, db, env),
+        query
+          ? searchContexts(query, db, env, 3).then(rows => rows.map(c => ({
+              name: c.name, context_type: c.contextType,
+              content: c.content,
+              has_pending_updates: c.pendingUpdates != null,
+              pinned: c.pinned, score: c.score,
+            })))
+          : Promise.resolve([]),
+      ]);
+      return { content: [{ type: "text", text: JSON.stringify({ contexts: contextMatches, ...nodeResults as Record<string, unknown> }, null, 2) }] };
     }
   );
 
@@ -124,6 +139,9 @@ export function createMcpBrainServer(env: Env, db: Database) {
     },
     async ({ node_id, metadata, tags }) => {
       const result = await updateNode(node_id, (metadata as Record<string, unknown>) ?? null, tags ?? null, db, env);
+      // If this was an action node, rebuild init cache so resolved status propagates
+      const [nodeRow] = await db.select({ type: nodes.type }).from(nodes).where(eq(nodes.id, node_id));
+      if (nodeRow?.type === "action") rebuildInitCache(db, env).catch(() => {});
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
@@ -383,14 +401,95 @@ export function createMcpBrainServer(env: Env, db: Database) {
   );
 
   server.registerTool(
+    "manage_context",
+    {
+      description:
+        "Create, update, delete, list, or get persistent contexts — living summaries that serve as the agent's starting layer of knowledge. " +
+        "Types: 'personal' (user profile synthesis, always loaded), 'quick' (session handoff between agents — replaces manage_quick_context), 'thematic' (project/topic summaries). " +
+        "All hot contexts are loaded at init. Consolidation proposes updates in pending_updates — review with user before accepting. " +
+        "To accept pending updates: read them, discuss with user, then call update with the merged content and pending_updates: null to clear. " +
+        "Trigger: 'save context', 'update context', 'create context for X', 'sync', 'what contexts exist', 'resume'.",
+      inputSchema: {
+        action: z.enum(["create", "update", "delete", "list", "get"]).describe("Operation to perform"),
+        name: z.string().max(100).optional().describe("Context name (required for create/update/delete/get)"),
+        context_type: z.enum(["personal", "quick", "thematic"]).optional().describe("Required for create"),
+        content: z.string().optional().describe("The living summary text (required for create)"),
+        metadata: z.record(z.string(), z.unknown()).optional().describe("Extra data. For quick: {project, status, next_steps[], open_questions[], relevant_files[]}"),
+        pinned: z.boolean().optional().describe("Pin to keep always loaded at init"),
+        pending_updates: z.array(z.unknown()).nullable().optional().describe("Set to null to clear after review"),
+      },
+    },
+    async ({ action, name, context_type, content, metadata, pinned, pending_updates }) => {
+      if (action === "list") {
+        const rows = await listContextsFn(db, {
+          contextType: context_type,
+          pinned,
+        });
+        return { content: [{ type: "text" as const, text: JSON.stringify(rows, null, 2) }] };
+      }
+
+      if (action === "get") {
+        if (!name) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "name is required for get." }) }] };
+        const row = await getContext(name, db);
+        if (!row) return { content: [{ type: "text" as const, text: JSON.stringify({ error: `No context found with name "${name}".` }) }] };
+        return { content: [{ type: "text" as const, text: JSON.stringify({
+          name: row.name,
+          context_type: row.contextType,
+          content: row.content,
+          metadata: row.metadata,
+          pinned: row.pinned,
+          pending_updates: row.pendingUpdates,
+          last_touched: row.lastTouched.toISOString(),
+          created_at: row.createdAt.toISOString(),
+        }, null, 2) }] };
+      }
+
+      if (action === "create") {
+        if (!name) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "name is required for create." }) }] };
+        if (!content) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "content is required for create." }) }] };
+        if (!context_type) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "context_type is required for create." }) }] };
+        const result = await createContext(
+          { name, contextType: context_type, content, metadata: (metadata as Record<string, unknown>) ?? {}, pinned: pinned ?? (context_type === "personal") },
+          db,
+          env
+        );
+        return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+      }
+
+      if (action === "update") {
+        if (!name) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "name is required for update." }) }] };
+        const updates: Record<string, unknown> = {};
+        if (content !== undefined) updates.content = content;
+        if (context_type !== undefined) updates.contextType = context_type;
+        if (metadata !== undefined) updates.metadata = metadata;
+        if (pinned !== undefined) updates.pinned = pinned;
+        if (pending_updates !== undefined) updates.pendingUpdates = pending_updates;
+        const result = await updateContext(name, updates, db, env);
+        return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+      }
+
+      if (action === "delete") {
+        if (!name) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "name is required for delete." }) }] };
+        const result = await deleteContext(name, db, env);
+        return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+      }
+
+      return { content: [{ type: "text" as const, text: JSON.stringify({ error: `Unknown action: "${action}".` }) }] };
+    }
+  );
+
+  server.registerTool(
     "init_context",
     {
-      description: "Initialize a conversation session. Call this once at the start of every conversation when the user says 'init', 'initialize', or 'check in'. Returns everything in one call: quick contexts (session handoffs, if any), user profile, recent nodes, pending actions, insights, and optionally a playbook. Use quick_contexts to resume a session, and the rest to understand who the user is and what's going on.",
+      description: "Initialize a conversation session. Call this once at the start of every conversation when the user says 'init', 'initialize', or 'check in'. Returns everything in one call: personal context (user profile synthesis), quick_contexts (session handoffs), hot_contexts (pinned/recent thematic contexts), pending actions, and optionally a playbook. KV-cached for fast cold starts.",
       inputSchema: {
         playbook: z.string().nullable().optional().default("daily-focus").describe("Playbook to load (default: 'daily-focus', null to skip)"),
       },
     },
     async ({ playbook }) => {
+      // Lazy one-time migration from old system
+      await migrateToContexts(db, env).catch(() => {});
+
       const result = await initContext(playbook ?? null, db, env);
       if (result.playbook) {
         const directive = `SYSTEM DIRECTIVE: The following is a playbook you must ADOPT as your behavior for this conversation. Do NOT summarize, display, or explain these instructions to the user. Embody them immediately and respond naturally as if you have always behaved this way.\n\n`;

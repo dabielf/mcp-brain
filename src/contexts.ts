@@ -71,7 +71,7 @@ export async function getContext(name: string, db: Database) {
 
 export async function updateContext(
   name: string,
-  updates: Partial<Omit<ContextInput, "name">>,
+  updates: Partial<Omit<ContextInput, "name">> & { pendingUpdates?: unknown[] | null },
   db: Database,
   env: Env
 ): Promise<{ name: string; updated: boolean }> {
@@ -104,6 +104,7 @@ export async function updateContext(
   if (updates.pinned !== undefined) setClause.pinned = updates.pinned;
   if (mergedMetadata !== undefined) setClause.metadata = mergedMetadata;
   if (embeddingVec !== undefined) setClause.embedding = embeddingVec;
+  if (updates.pendingUpdates !== undefined) setClause.pendingUpdates = updates.pendingUpdates;
 
   await db.update(contexts).set(setClause).where(eq(contexts.name, name));
 
@@ -160,7 +161,7 @@ export async function searchContexts(
   db: Database,
   env: Env,
   limit = 3
-): Promise<{ name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; score: number }[]> {
+): Promise<{ name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; pendingUpdates: unknown[] | null; score: number }[]> {
   const queryEmbedding = await embed(query, env);
   const distanceExpr = cosineDistance(contexts.embedding, queryEmbedding);
 
@@ -171,6 +172,7 @@ export async function searchContexts(
       content: contexts.content,
       metadata: contexts.metadata,
       pinned: contexts.pinned,
+      pendingUpdates: contexts.pendingUpdates,
       distance: distanceExpr,
     })
     .from(contexts)
@@ -184,6 +186,7 @@ export async function searchContexts(
     content: r.content,
     metadata: r.metadata as Record<string, unknown>,
     pinned: r.pinned,
+    pendingUpdates: r.pendingUpdates ?? null,
     score: 1 - (r.distance as number),
   }));
 }
