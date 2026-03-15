@@ -58,7 +58,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - **Context system**: persistent living summaries in `mb_contexts` (separate from nodes). Dual storage: DB for persistence/search, KV (`INIT:cache`) for instant init. Three types: personal (always hot), quick (handoff), thematic (projects/topics). Consolidation proposes `pending_updates`; agent reviews with user.
 - **KV-first init**: `init_context` reads one KV key for all hot contexts + open actions. Zero DB queries on warm path. Cache rebuilt on any context/action mutation.
 - `init_context` returns: `{personal, quick_contexts[], hot_contexts[], actions[], playbook}`. All from KV cache except playbook (DB).
-- Quick-context functions in `src/context.ts` redirect to `manage_context` internally. Legacy `CTX:` KV prefix kept for backward compat.
+- Quick-context functions in `src/context.ts` still use legacy KV directly. New code should use `manage_context` instead. Legacy `CTX:` KV prefix kept for backward compat.
 
 ## Schema (7 tables)
 

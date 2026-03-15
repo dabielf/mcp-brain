@@ -90,8 +90,8 @@ export async function initContext(
         id: a.id,
         metadata: a.metadata,
         tags: a.tags,
-        created_at: "", // not stored in cache, acceptable tradeoff
-        importance: null,
+        created_at: a.created_at,
+        importance: a.importance,
       })),
       playbook: playbook as { name: string; content: string } | null,
     };
@@ -109,8 +109,8 @@ export async function initContext(
       id: a.id,
       metadata: a.metadata,
       tags: a.tags,
-      created_at: "",
-      importance: null,
+      created_at: a.created_at,
+      importance: a.importance,
     })),
     playbook: playbook as { name: string; content: string } | null,
   };

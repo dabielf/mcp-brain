@@ -21,7 +21,7 @@ export interface InitCache {
   personal: { name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; lastTouched: string } | null;
   quick: { name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; lastTouched: string }[];
   hot: { name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; lastTouched: string }[];
-  actions: { id: string; type: string; metadata: Record<string, unknown>; tags: string[] }[];
+  actions: { id: string; type: string; metadata: Record<string, unknown>; tags: string[]; created_at: string; importance: number | null }[];
 }
 
 const INIT_CACHE_KEY = "INIT:cache";
@@ -37,9 +37,14 @@ export async function createContext(input: ContextInput, db: Database, env: Env)
 }
 
 export async function createContextNoCache(input: ContextInput, db: Database, env: Env): Promise<{ name: string; created: boolean }> {
+  // Check existence BEFORE insert so we can accurately report created: false on conflict
+  const [pre] = await db.select({ name: contexts.name }).from(contexts).where(eq(contexts.name, input.name));
+  if (pre) return { name: input.name, created: false };
+
   const now = new Date();
   const embedding = await embed(`context: ${input.name} ${input.content}`, env);
 
+  // onConflictDoNothing kept as a race-condition guard
   await db.insert(contexts).values({
     name: input.name,
     contextType: input.contextType ?? "thematic",
@@ -52,13 +57,7 @@ export async function createContextNoCache(input: ContextInput, db: Database, en
     updatedAt: now,
   }).onConflictDoNothing();
 
-  // Check if a row exists (onConflictDoNothing means no error on duplicate)
-  const [existing] = await db
-    .select({ name: contexts.name })
-    .from(contexts)
-    .where(eq(contexts.name, input.name));
-
-  return { name: input.name, created: !!existing };
+  return { name: input.name, created: true };
 }
 
 export async function getContext(name: string, db: Database) {
@@ -210,7 +209,7 @@ export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
       )
     ),
     db
-      .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+      .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata, createdAt: nodes.createdAt, importance: nodes.importance })
       .from(nodes)
       .where(
         and(
@@ -242,6 +241,8 @@ export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
       type: r.type,
       metadata: r.metadata as Record<string, unknown>,
       tags: tagsByNodeId.get(r.id) ?? [],
+      created_at: r.createdAt instanceof Date ? r.createdAt.toISOString() : (r.createdAt ?? ""),
+      importance: r.importance ?? null,
     }));
   }
 

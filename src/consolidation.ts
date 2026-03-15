@@ -636,7 +636,7 @@ Format: {"context-name": [{"content": "..."}], ...}`,
       },
       { role: "user", content: contextBlocks },
     ],
-    1000,
+    2048,
     env,
     db
   );
@@ -644,7 +644,7 @@ Format: {"context-name": [{"content": "..."}], ...}`,
   // 5. Parse and apply suggestions
   let contextsUpdated = 0;
   try {
-    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    const jsonMatch = cleanJsonResponse(raw).match(/\{[\s\S]*\}/);
     if (!jsonMatch) return { contexts_updated: 0 };
 
     const parsed = JSON.parse(jsonMatch[0]) as Record<string, { content: string }[]>;
