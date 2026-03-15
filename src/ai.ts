@@ -7,7 +7,7 @@ export type LLMMessage = { role: "system" | "user"; content: string };
 // Cache ai_provider per isolate — avoids KV read on every LLM call
 let cachedProvider: string | null = null;
 
-export function extractAiText(response: unknown, fallback = "{}"): string {
+function extractAiText(response: unknown, fallback = "{}"): string {
   if (typeof response === "string") return response;
   const r = response as Record<string, unknown>;
   if (r.response) return r.response as string;
