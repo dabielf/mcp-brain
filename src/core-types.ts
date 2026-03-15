@@ -38,10 +38,6 @@ export const CORE_TYPES: Record<string, { description: string; schema: TypeSchem
       role: { type: "string" },
       context: { type: "string" },
       is_user: { type: "boolean", default: false },
-      identité: { type: "string" },
-      préférences: { type: "string" },
-      projets: { type: "string" },
-      relations: { type: "string" },
     },
   },
   resource: {
