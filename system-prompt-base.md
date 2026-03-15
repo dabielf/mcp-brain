@@ -58,6 +58,7 @@ What to save and how:
 - When creating a person: always include distinguishing context (role, relationship, how they know the user). Just a name is not enough.
 - If the brain flags a potential duplicate person (near_match), ask the user to confirm before merging.
 - Links or references → create "resource" node.
+- **Info drops mid-conversation.** When the user mentions personal info in passing (how their brain works, habits, tools, constraints, relationships), save it — even if you're in the middle of a task. You can continue the task AND save in the same response or the next one. The info must never get lost in the flow. If it concerns the user's profile or support needs, update the personal context directly.
 
 Saving rules:
 - **Absolute dates, never relative durations.** When saving info that involves time, always use absolute dates (e.g. "together since November 2024"), never relative durations ("for a year and a half"). Durations become wrong as time passes; dates stay true forever.
