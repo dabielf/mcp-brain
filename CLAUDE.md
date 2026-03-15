@@ -25,7 +25,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - `src/validation.ts` — metadata schema validation
 - `src/ai.ts` — AI provider abstraction: callLLM, callLLMForDedup, embed, Gemini REST client
 - `src/contexts.ts` — context CRUD, semantic search, KV init cache, migration
-- `src/consolidation.ts` — hourly pipeline: importance scoring, cross-cutting insights, anchor consolidation, context updates
+- `src/consolidation.ts` — hourly pipeline: importance scoring, cross-cutting insights, context updates
 - `src/auth.ts` — authentication helpers
 - `src/schema.ts` — Drizzle schema (7 tables with pgvector, prefixed mb_)
 - `src/database.ts` — Supabase connection
@@ -50,7 +50,7 @@ It connects to any MCP-compatible client: Claude Code, Claude.ai, ChatGPT, local
 - No classifier — the AI assistant decides what nodes/types to create
 - NodeType schemas validate metadata on create/update (extra fields always allowed)
 - No auto-linking — connections computed live via vector search (explore_connections)
-- Consolidation pipeline (hourly cron): stepScore → stepInsights → stepConsolidate → stepContexts
+- Consolidation pipeline (hourly cron): stepScore → stepInsights → stepContexts
 - Core types (action, goal, thought, person, resource, project) are code-managed via `src/core-types.ts` and protected from modification/deletion
 - `mb_node_links` table kept for manual links only (via link_manager)
 - `drizzle-kit push` doesn't work with Supabase pooler — use raw SQL via postgres.js
