@@ -94,26 +94,32 @@ export function createMcpBrainServer(env: Env, db: Database) {
         const meta = result.metadata as Record<string, unknown>;
         const nodeName = (meta.name as string) ?? '';
 
+        // Auto-create contexts — awaited (not fire-and-forget) because
+        // the Worker may terminate before the embed completes otherwise
         if (type === 'person' && nodeName && !meta.is_user) {
           const ctxName = `person:${nodeName.toLowerCase().trim().replace(/\s+/g, '-')}`;
           const role = (meta.role as string) || (meta.context as string) || '';
-          createContext({
-            name: ctxName,
-            contextType: 'thematic',
-            content: `# ${nodeName}\n\n${role || 'Nouvelle personne ajoutée.'}`,
-            metadata: { source_node_type: 'person' },
-          }, db, env).catch(() => {});
+          try {
+            await createContext({
+              name: ctxName,
+              contextType: 'thematic',
+              content: `# ${nodeName}\n\n${role || 'Nouvelle personne ajoutée.'}`,
+              metadata: { source_node_type: 'person' },
+            }, db, env);
+          } catch { /* context already exists or embed failed — not fatal */ }
         }
 
         if (type === 'project' && nodeName) {
           const ctxName = `project:${nodeName.toLowerCase().trim().replace(/\s+/g, '-')}`;
           const desc = (meta.description as string) || '';
-          createContext({
-            name: ctxName,
-            contextType: 'thematic',
-            content: `# ${nodeName}\n\n${desc || 'Nouveau projet.'}`,
-            metadata: { source_node_type: 'project' },
-          }, db, env).catch(() => {});
+          try {
+            await createContext({
+              name: ctxName,
+              contextType: 'thematic',
+              content: `# ${nodeName}\n\n${desc || 'Nouveau projet.'}`,
+              metadata: { source_node_type: 'project' },
+            }, db, env);
+          } catch { /* context already exists or embed failed — not fatal */ }
         }
       }
 
