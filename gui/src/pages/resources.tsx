@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useParams, useNavigate } from "react-router-dom";
 import { api, type Node } from "@/lib/api";
 import { useQuery, setQueryData } from "@/lib/store";
 import { getNodeLabel } from "@/lib/constants";
@@ -85,12 +85,12 @@ export function Resources() {
     api.nodes.search({ type: "resource", sort: "newest", limit: "50" }).then((r) => r.results)
   );
   const nodes = data ?? [];
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { id: selectedId } = useParams<{ id: string }>();
+  const navigate = useNavigate();
 
   const handleDeleted = () => {
-    const id = selectedId;
-    setSelectedId(null);
-    if (id) setQueryData("nodes:resource", nodes.filter((n) => n.id !== id));
+    if (selectedId) setQueryData("nodes:resource", nodes.filter((n) => n.id !== selectedId));
+    navigate("/resources");
   };
 
   return (
@@ -123,7 +123,7 @@ export function Resources() {
               <ResourceCard
                 key={node.id}
                 node={node}
-                onClick={() => setSelectedId(node.id)}
+                onClick={() => navigate(`/resources/${node.id}`)}
               />
             ))}
           </div>
@@ -136,7 +136,7 @@ export function Resources() {
           <NodeDetail
             key={selectedId}
             nodeId={selectedId}
-            onClose={() => setSelectedId(null)}
+            onClose={() => navigate("/resources")}
             onDeleted={handleDeleted}
           />
         </div>

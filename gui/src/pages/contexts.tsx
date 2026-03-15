@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import { useParams, useNavigate } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import { api, type ContextSummary, type ContextDetail } from "@/lib/api";
 import { useQuery, invalidateQueries } from "@/lib/store";
@@ -413,7 +414,8 @@ export function Contexts() {
     () => api.contexts.list()
   );
   const allContexts = data ?? [];
-  const [selected, setSelected] = useState<string | null>(null);
+  const { name: selected } = useParams<{ name: string }>();
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<TabKey>("all");
 
   if (selected) {
@@ -421,8 +423,8 @@ export function Contexts() {
       <ContextDetailView
         key={selected}
         name={selected}
-        onBack={() => setSelected(null)}
-        onDeleted={() => setSelected(null)}
+        onBack={() => navigate("/contexts")}
+        onDeleted={() => navigate("/contexts")}
       />
     );
   }
@@ -504,7 +506,7 @@ export function Contexts() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {sorted.map((ctx) => (
-            <ContextCard key={ctx.name} ctx={ctx} onSelect={setSelected} />
+            <ContextCard key={ctx.name} ctx={ctx} onSelect={(name) => navigate(`/contexts/${encodeURIComponent(name)}`)} />
           ))}
         </div>
       )}

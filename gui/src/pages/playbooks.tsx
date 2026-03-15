@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import { useParams, useNavigate } from "react-router-dom";
 import Markdown from "react-markdown";
 import { api, type PlaybookSummary, type Playbook } from "@/lib/api";
 import { useQuery, invalidateQueries } from "@/lib/store";
@@ -346,7 +347,8 @@ export function Playbooks() {
     () => api.playbooks.list()
   );
   const playbooks = data?.playbooks ?? [];
-  const [selected, setSelected] = useState<string | null>(null);
+  const { name: selected } = useParams<{ name: string }>();
+  const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
 
   if (selected) {
@@ -354,8 +356,8 @@ export function Playbooks() {
       <PlaybookDetail
         key={selected}
         name={selected}
-        onBack={() => setSelected(null)}
-        onDeleted={() => setSelected(null)}
+        onBack={() => navigate("/playbooks")}
+        onDeleted={() => navigate("/playbooks")}
       />
     );
   }
@@ -398,7 +400,7 @@ export function Playbooks() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {playbooks.map((pb) => (
-            <PlaybookCard key={pb.name} pb={pb} onSelect={setSelected} />
+            <PlaybookCard key={pb.name} pb={pb} onSelect={(name) => navigate(`/playbooks/${encodeURIComponent(name)}`)} />
           ))}
         </div>
       )}
@@ -406,7 +408,7 @@ export function Playbooks() {
       <CreatePlaybookDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onCreated={setSelected}
+        onCreated={(name) => navigate(`/playbooks/${encodeURIComponent(name)}`)}
       />
     </div>
   );

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useParams, useNavigate } from "react-router-dom";
 import { api, type Node } from "@/lib/api";
 import { useQuery, setQueryData } from "@/lib/store";
 import { getNodeLabel, relativeTime } from "@/lib/constants";
@@ -135,8 +136,9 @@ export function Actions() {
     api.nodes.search({ type: "action", sort: "newest", limit: "50" }).then((r) => r.results)
   );
   const nodes = data ?? [];
+  const { id: selectedId } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showResolved, setShowResolved] = useState(false);
 
   const handleToggle = async (node: Node) => {
@@ -161,7 +163,7 @@ export function Actions() {
   };
 
   const handleSelect = (id: string) => {
-    setSelectedId((prev) => (prev === id ? null : id));
+    navigate(selectedId === id ? "/actions" : `/actions/${id}`);
   };
 
   const pending = nodes.filter((n) => !n.metadata.resolved);
@@ -251,8 +253,8 @@ export function Actions() {
           <NodeDetail
             key={selectedId}
             nodeId={selectedId}
-            onClose={() => setSelectedId(null)}
-            onDeleted={() => setSelectedId(null)}
+            onClose={() => navigate("/actions")}
+            onDeleted={() => navigate("/actions")}
           />
         </div>
       )}

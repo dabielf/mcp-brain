@@ -34,15 +34,15 @@ function AuthenticatedLayout() {
       <main className="flex-1 overflow-auto min-h-0">
         <Routes>
           <Route path="/" element={<Navigate to="/pipeline" replace />} />
-          <Route path="/explorer" element={<Explorer />} />
+          <Route path="/explorer/:id?" element={<Explorer />} />
           <Route path="/graph/:nodeId?" element={<GraphView />} />
-          <Route path="/actions" element={<Actions />} />
+          <Route path="/actions/:id?" element={<Actions />} />
           <Route path="/projects" element={<Projects />} />
-          <Route path="/people" element={<People />} />
-          <Route path="/resources" element={<Resources />} />
-          <Route path="/insights" element={<Insights />} />
-          <Route path="/playbooks" element={<Playbooks />} />
-          <Route path="/contexts" element={<Contexts />} />
+          <Route path="/people/:id?" element={<People />} />
+          <Route path="/resources/:id?" element={<Resources />} />
+          <Route path="/insights/:id?" element={<Insights />} />
+          <Route path="/playbooks/:name?" element={<Playbooks />} />
+          <Route path="/contexts/:name?" element={<Contexts />} />
           <Route path="/pipeline" element={<Pipeline />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>
