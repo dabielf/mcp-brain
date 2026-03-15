@@ -1,14 +1,11 @@
-import { eq, sql, isNull, inArray, and } from "drizzle-orm";
+import { eq, sql, isNull, inArray, and, or, cosineDistance, gt, desc } from "drizzle-orm";
 import type { Env } from "./env.js";
 import type { Database } from "./database.js";
-import { nodes, nodeTypes, nodeTags, tags as tagsTable } from "./schema.js";
+import { nodes, nodeTypes, nodeTags, tags as tagsTable, contexts } from "./schema.js";
 import { callLLM, embed, cleanJsonResponse } from "./ai.js";
 import { getSetting, setSetting } from "./settings.js";
 import { buildEmbedText } from "./validation.js";
-import { CORE_TYPES } from "./core-types.js";
-
-const CONSOLIDATION_THRESHOLD = 3;
-const MAX_ANCHORS_PER_RUN = 5;
+import { rebuildInitCache, saveContextProposals, type ContextProposal } from "./contexts.js";
 
 // ── Step 1: Importance Scoring ──────────────────────────────────────────────
 
@@ -283,282 +280,255 @@ Rules:
   return { insights_created: insightsCreated, processed_ids: unprocessedIds, insight_ids: insightIds };
 }
 
-// ── Step 2b: Anchor Consolidation ───────────────────────────────────────────
+// ── Step 3: Context Updates ──────────────────────────────────────────────────
 
-export async function stepConsolidate(
-  db: Database,
-  env: Env,
-  processedIds: string[],
-  excludeInsightIds: string[]
-): Promise<{ anchors_consolidated: string[] }> {
-  if (processedIds.length === 0) return { anchors_consolidated: [] };
-
-  // 1. Collect all tags from processed nodes
-  const processedTagRows = await db
-    .select({ nodeId: nodeTags.nodeId, tagName: nodeTags.tagName })
-    .from(nodeTags)
-    .where(inArray(nodeTags.nodeId, processedIds));
-
-  const processedTags = new Set<string>();
-  for (const row of processedTagRows) {
-    processedTags.add(row.tagName);
-  }
-
-  if (processedTags.size === 0) return { anchors_consolidated: [] };
-
-  // 2. Find candidate anchors: person, project, resource + insight thoughts
-  const anchorTypes = ["person", "project", "resource"];
-  const tagArray = [...processedTags];
-
-  // Entity anchors
-  const entityAnchors = await db
-    .select({
-      id: nodes.id,
-      type: nodes.type,
-      metadata: nodes.metadata,
-      consolidatedAt: nodes.consolidatedAt,
-    })
-    .from(nodes)
-    .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
-    .where(and(inArray(nodes.type, anchorTypes), inArray(nodeTags.tagName, tagArray)))
-    .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.consolidatedAt);
-
-  // Insight anchors (thought nodes tagged "insight")
-  const insightAnchors = await db
-    .select({
-      id: nodes.id,
-      type: nodes.type,
-      metadata: nodes.metadata,
-      consolidatedAt: nodes.consolidatedAt,
-    })
-    .from(nodes)
-    .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
-    .where(
-      and(
-        eq(nodes.type, "thought"),
-        sql`${nodes.id} IN (SELECT node_id FROM mb_node_tags WHERE tag_name = 'insight')`,
-        inArray(nodeTags.tagName, tagArray)
-      )
-    )
-    .groupBy(nodes.id, nodes.type, nodes.metadata, nodes.consolidatedAt);
-
-  const allAnchors = [...entityAnchors, ...insightAnchors];
-
-  // Exclude insights created in this pipeline run
-  const excludeSet = new Set(excludeInsightIds);
-  const filteredAnchors = allAnchors.filter((a) => !excludeSet.has(a.id));
-
-  if (filteredAnchors.length === 0) return { anchors_consolidated: [] };
-
-  // 3. Fetch tags for each anchor
-  const anchorIds = filteredAnchors.map((a) => a.id);
-  const anchorTagRows = await db
-    .select({ nodeId: nodeTags.nodeId, tagName: nodeTags.tagName })
-    .from(nodeTags)
-    .where(inArray(nodeTags.nodeId, anchorIds));
-
-  const tagsByAnchor = new Map<string, Set<string>>();
-  for (const row of anchorTagRows) {
-    const set = tagsByAnchor.get(row.nodeId) ?? new Set();
-    set.add(row.tagName);
-    tagsByAnchor.set(row.nodeId, set);
-  }
-
-  // 4. Count new material for each anchor
-  type ScoredAnchor = (typeof filteredAnchors)[number] & {
-    newMaterialCount: number;
-    sharedTags: string[];
-  };
-
-  const scoredAnchors: ScoredAnchor[] = [];
-
-  for (const anchor of filteredAnchors) {
-    const anchorTags = tagsByAnchor.get(anchor.id) ?? new Set();
-    const shared = tagArray.filter((t) => anchorTags.has(t));
-    if (shared.length === 0) continue;
-
-    // Count processed nodes sharing a tag, filtered by consolidated_at if set
-    const dateConditions = anchor.consolidatedAt
-      ? [sql`${nodes.createdAt} > ${anchor.consolidatedAt.toISOString()}::timestamptz`]
-      : [];
-
-    const newMaterialRows = await db
-      .select({ id: nodes.id })
-      .from(nodes)
-      .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
-      .where(
-        and(
-          inArray(nodes.id, processedIds),
-          inArray(nodeTags.tagName, shared),
-          ...dateConditions
-        )
-      )
-      .groupBy(nodes.id);
-
-    if (newMaterialRows.length >= CONSOLIDATION_THRESHOLD) {
-      scoredAnchors.push({ ...anchor, newMaterialCount: newMaterialRows.length, sharedTags: shared });
-    }
-  }
-
-  // 5. Sort: highest material count first, then oldest consolidated_at
-  scoredAnchors.sort((a, b) => {
-    if (b.newMaterialCount !== a.newMaterialCount) return b.newMaterialCount - a.newMaterialCount;
-    const aTime = a.consolidatedAt?.getTime() ?? 0;
-    const bTime = b.consolidatedAt?.getTime() ?? 0;
-    return aTime - bTime;
-  });
-
-  const toConsolidate = scoredAnchors.slice(0, MAX_ANCHORS_PER_RUN);
-  const consolidatedIds: string[] = [];
-
-  // 6. Enrich each anchor
-  for (const anchor of toConsolidate) {
-    try {
-      await enrichAnchor(anchor, anchor.sharedTags, processedIds, db, env);
-      consolidatedIds.push(anchor.id);
-    } catch (err) {
-      console.log(JSON.stringify({
-        event: "consolidation",
-        step: "consolidate",
-        error: "enrich_failed",
-        anchor_id: anchor.id,
-        message: err instanceof Error ? err.message : "unknown",
-      }));
-    }
-  }
-
-  return { anchors_consolidated: consolidatedIds };
+function extractTagFromContextName(name: string): string | null {
+  return name.includes(':') ? name.split(':')[1]!.toLowerCase() : null;
 }
 
-async function enrichAnchor(
-  anchor: { id: string; type: string; metadata: unknown },
-  sharedTags: string[],
-  processedIds: string[],
+export async function stepContexts(
   db: Database,
   env: Env
-): Promise<void> {
-  const anchorMeta = anchor.metadata as Record<string, unknown>;
-
-  // Fetch related processed nodes sharing tags with this anchor
-  const relatedRows = await db
-    .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
-    .from(nodes)
-    .innerJoin(nodeTags, eq(nodes.id, nodeTags.nodeId))
-    .where(and(inArray(nodes.id, processedIds), inArray(nodeTags.tagName, sharedTags)))
-    .groupBy(nodes.id, nodes.type, nodes.metadata)
-    .limit(20);
-
-  if (relatedRows.length === 0) return;
-
-  // Get type schema from CORE_TYPES or DB
-  const coreSchema = CORE_TYPES[anchor.type]?.schema;
-  let typeSchema: Record<string, unknown>;
-  if (coreSchema) {
-    typeSchema = coreSchema;
-  } else {
-    const [typeRow] = await db
-      .select({ schema: nodeTypes.schema })
-      .from(nodeTypes)
-      .where(eq(nodeTypes.name, anchor.type));
-    typeSchema = (typeRow?.schema as Record<string, unknown>) ?? {};
-  }
-
-  const isInsight = anchor.type === "thought";
-
-  // Fetch schemas for related node types
-  const relatedTypes = [...new Set(relatedRows.map((n) => n.type))];
-  const typeRows = await db
-    .select({ name: nodeTypes.name, schema: nodeTypes.schema })
-    .from(nodeTypes)
-    .where(inArray(nodeTypes.name, relatedTypes));
-  const typeSchemas = Object.fromEntries(typeRows.map((t) => [t.name, t.schema as Record<string, unknown>]));
-
-  const relatedText = relatedRows
-    .map((n, i) => {
-      const schema = typeSchemas[n.type] ?? {};
-      return `[${i + 1}] ${buildEmbedText(n.type, n.metadata as Record<string, unknown>, schema)}`;
+): Promise<{ contexts_updated: number }> {
+  // 1. Fetch all thematic + personal contexts with embeddings
+  const ctxRows = await db
+    .select({
+      name: contexts.name,
+      contextType: contexts.contextType,
+      content: contexts.content,
+      pendingUpdates: contexts.pendingUpdates,
+      embedding: contexts.embedding,
+      updatedAt: contexts.updatedAt,
     })
-    .join("\n");
+    .from(contexts)
+    .where(or(eq(contexts.contextType, "thematic"), eq(contexts.contextType, "personal")));
 
-  // Build LLM prompt based on anchor type
-  const schemaDesc = Object.entries(typeSchema)
-    .map(([k, v]) => {
-      const def = v as { type: string; primary?: boolean };
-      return `${k} (${def.type}${def.primary ? ", primary — DO NOT modify" : ""})`;
+  if (ctxRows.length === 0) return { contexts_updated: 0 };
+
+  // Only contexts that have an embedding
+  const ctxWithEmbedding = ctxRows.filter((c) => c.embedding !== null);
+  if (ctxWithEmbedding.length === 0) return { contexts_updated: 0 };
+
+  // 2. Dual-source search: insights by tags + raw nodes by semantic search
+  const searchResults = await Promise.all(
+    ctxWithEmbedding.map(async (ctx) => {
+      // Source 1: Insights tagged with the context's tag (deterministic, high priority)
+      const tag = extractTagFromContextName(ctx.name);
+      const insightQuery = tag
+        ? db.select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
+            .from(nodes)
+            .innerJoin(nodeTags, eq(nodeTags.nodeId, nodes.id))
+            .where(and(
+              eq(nodeTags.tagName, tag),
+              eq(nodes.type, 'thought'),
+              sql`EXISTS (SELECT 1 FROM mb_node_tags t2 WHERE t2.node_id = ${nodes.id} AND t2.tag_name = 'insight')`,
+              ctx.updatedAt
+                ? gt(nodes.createdAt, ctx.updatedAt)
+                : sql`true`
+            ))
+            .limit(10)
+        : Promise.resolve([]);
+
+      // Source 2: Raw nodes by semantic search (excludes insights to avoid double-counting)
+      const distanceExpr = cosineDistance(nodes.embedding, ctx.embedding as number[]);
+      const semanticQuery = db
+        .select({
+          id: nodes.id,
+          type: nodes.type,
+          metadata: nodes.metadata,
+        })
+        .from(nodes)
+        .where(
+          and(
+            sql`${distanceExpr} < 0.5`,
+            sql`NOT EXISTS (SELECT 1 FROM mb_node_tags t2 WHERE t2.node_id = ${nodes.id} AND t2.tag_name = 'insight')`,
+            ctx.updatedAt
+              ? sql`${nodes.createdAt} > ${ctx.updatedAt.toISOString()}::timestamptz`
+              : sql`true`
+          )
+        )
+        .orderBy(distanceExpr)
+        .limit(20);
+
+      const [insights, rawNodes] = await Promise.all([insightQuery, semanticQuery]);
+      return { ctx, insights, rawNodes };
     })
-    .join(", ");
+  );
 
-  const systemPrompt = isInsight
-    ? `You refine an insight in a personal knowledge graph based on new evidence.
-Given the current insight and new related nodes, produce an updated version that is stronger, more nuanced, or better supported.
+  // 3. Filter to contexts that have at least one source with results
+  const relevant = searchResults.filter((r) => r.insights.length > 0 || r.rawNodes.length > 0);
+  if (relevant.length === 0) return { contexts_updated: 0 };
 
-Current insight: ${JSON.stringify(anchorMeta)}
+  // 4. Build a single batch LLM prompt with dual sources
+  const contextBlocks = relevant
+    .map(({ ctx, insights, rawNodes }) => {
+      let block = `### Context: "${ctx.name}" (${ctx.contextType})\nCurrent: ${ctx.content.slice(0, 500)}`;
 
-Rules:
-- Preserve the core observation, refine with new evidence
-- Write coherent prose, same language as the source
-- Return JSON only: {"content": "refined insight text"}
-- If nothing meaningful to add, return {"content": null}`
-    : `You enrich a node in a personal knowledge graph based on related nodes.
-Given the target node and new material, update its metadata fields with synthesized information.
+      if (insights.length > 0) {
+        const insightsText = insights
+          .map((n) => `  - ${JSON.stringify(n.metadata).slice(0, 300)}`)
+          .join("\n");
+        block += `\n\n**Key Insights (distilled knowledge — high weight):**\n${insightsText}`;
+      }
 
-Target (${anchor.type}): ${JSON.stringify(anchorMeta)}
-Schema fields: ${schemaDesc}
+      if (rawNodes.length > 0) {
+        const nodesText = rawNodes
+          .map((n) => `  - [${n.type}] ${JSON.stringify(n.metadata).slice(0, 300)}`)
+          .join("\n");
+        block += `\n\n**Recent Activity (raw notes — supporting context):**\n${nodesText}`;
+      }
 
-Rules:
-- Only update fields from the schema (except the primary field — never modify it)
-- Synthesize information from multiple sources, don't just copy
-- Write coherent prose for text fields, same language as the source
-- Return JSON only: {"updates": {"field": "new value", ...}}
-- If nothing meaningful to add, return {"updates": {}}`;
+      return block;
+    })
+    .join("\n\n");
 
   const raw = await callLLM(
     [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: relatedText },
+      {
+        role: "system",
+        content: `You maintain living context summaries. For each context below, suggest updates based on new information. Insights are distilled patterns — weigh them heavily. Recent activity provides supporting details. Return a JSON object where keys are context names and values are arrays of suggestions (each with a "content" field). Only suggest genuinely new info. Use empty array [] for contexts with nothing to update.
+
+Write suggestions in Markdown format (use headers, lists, bold for emphasis). Each suggestion should be a self-contained paragraph or section that can be integrated into the existing Markdown-formatted context.
+
+Format: {"context-name": [{"content": "..."}], ...}`,
+      },
+      { role: "user", content: contextBlocks },
     ],
-    4096,
+    2048,
     env,
     db
   );
 
-  const cleaned = cleanJsonResponse(raw);
-  let newMeta = { ...anchorMeta };
-
+  // 5. Parse and apply suggestions
+  let contextsUpdated = 0;
   try {
-    const parsed = JSON.parse(cleaned);
+    const jsonMatch = cleanJsonResponse(raw).match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return { contexts_updated: 0 };
 
-    if (isInsight) {
-      if (parsed.content && parsed.content !== null) {
-        newMeta.content = parsed.content;
-      } else {
-        await db.update(nodes).set({ consolidatedAt: new Date() }).where(eq(nodes.id, anchor.id));
-        return;
-      }
-    } else {
-      const updates = parsed.updates ?? {};
-      const primaryField = Object.entries(typeSchema).find(([, v]) => (v as { primary?: boolean }).primary)?.[0];
-      if (primaryField) delete updates[primaryField];
+    const parsed = JSON.parse(jsonMatch[0]) as Record<string, { content: string }[]>;
 
-      if (Object.keys(updates).length === 0) {
-        await db.update(nodes).set({ consolidatedAt: new Date() }).where(eq(nodes.id, anchor.id));
-        return;
-      }
+    const updatePromises = relevant
+      .map(async ({ ctx }) => {
+        const suggestions = parsed[ctx.name];
+        if (!suggestions || suggestions.length === 0) return false;
 
-      newMeta = { ...anchorMeta, ...updates };
-    }
+        const existing = (ctx.pendingUpdates ?? []) as { content: string }[];
+        const merged = [...existing, ...suggestions];
+
+        await db
+          .update(contexts)
+          .set({ pendingUpdates: merged })
+          .where(eq(contexts.name, ctx.name));
+        return true;
+      });
+
+    const results = await Promise.all(updatePromises);
+    contextsUpdated = results.filter(Boolean).length;
   } catch {
-    console.log(JSON.stringify({ event: "consolidation", step: "consolidate", error: "parse_failed", anchor_id: anchor.id }));
-    return;
+    console.log(JSON.stringify({ event: "consolidation", step: "contexts", error: "parse_failed" }));
   }
 
-  // Re-embed and update — NEVER touch pipelineProcessedAt
-  const embedText = buildEmbedText(anchor.type, newMeta, typeSchema);
-  const vector = await embed(embedText, env);
-  await db
-    .update(nodes)
-    .set({ metadata: newMeta, embedding: vector, consolidatedAt: new Date() })
-    .where(eq(nodes.id, anchor.id));
+  // 6. Propose new contexts for uncovered clusters
+
+  // Get all tags with 3+ nodes created in the last 7 days
+  const allCtx = ctxRows;
+  try {
+    const recentTagCounts = await db.select({
+      tagName: nodeTags.tagName,
+      count: sql<number>`count(*)::int`,
+    }).from(nodeTags)
+      .innerJoin(nodes, eq(nodeTags.nodeId, nodes.id))
+      .where(gt(nodes.createdAt, sql`NOW() - INTERVAL '7 days'`))
+      .groupBy(nodeTags.tagName)
+      .having(sql`count(*) >= 3`);
+
+    // Filter out tags that already have a matching context
+    const existingNames = allCtx.map(c => c.name.toLowerCase());
+    const uncoveredTags = recentTagCounts.filter(t => {
+      const tag = t.tagName.toLowerCase();
+      return !existingNames.some(name =>
+        name.includes(tag) || tag.includes(name.replace('project:', '').replace('quick:', ''))
+      );
+    });
+
+    if (uncoveredTags.length > 0) {
+      // Get sample nodes for each uncovered tag
+      const tagSamples = await Promise.all(
+        uncoveredTags.slice(0, 5).map(async (t) => {
+          const samples = await db.select({ type: nodes.type, metadata: nodes.metadata })
+            .from(nodes)
+            .innerJoin(nodeTags, eq(nodeTags.nodeId, nodes.id))
+            .where(eq(nodeTags.tagName, t.tagName))
+            .orderBy(desc(nodes.createdAt))
+            .limit(5);
+          return { tag: t.tagName, count: t.count, samples };
+        })
+      );
+
+      // Batch LLM call to generate proposals
+      const proposalPrompt = tagSamples.map(({ tag, count, samples }) => {
+        const nodeList = samples.map(n =>
+          `- [${n.type}] ${JSON.stringify(n.metadata).slice(0, 200)}`
+        ).join("\n");
+        return `=== TAG: "${tag}" (${count} recent nodes) ===\n${nodeList}`;
+      }).join("\n\n---\n\n");
+
+      const proposalResp = await callLLM([{
+        role: "user",
+        content: `You analyze a personal knowledge graph to detect emerging themes that deserve their own context summary.
+
+For each tag cluster below, decide if it represents a coherent theme worth creating a context for. If yes, write a brief Markdown summary (2-3 paragraphs with ## heading) that could serve as the initial context content.
+
+Return a JSON array of proposals. Each proposal has: suggested_name (lowercase kebab), reason (why this deserves a context), suggested_content (Markdown summary). Return [] for tags that don't need a context (too generic, already implicitly covered, etc).
+
+Format: [{"suggested_name": "...", "reason": "...", "suggested_content": "## ..."}]
+
+${proposalPrompt}`,
+      }], 2048, env, db);
+
+      try {
+        const match = cleanJsonResponse(proposalResp).match(/\[[\s\S]*\]/);
+        if (match) {
+          const newProposals = JSON.parse(match[0]) as Array<{
+            suggested_name: string;
+            reason: string;
+            suggested_content: string;
+          }>;
+
+          if (newProposals.length > 0) {
+            // Load existing proposals, append new ones (avoid duplicates by name)
+            const existingRaw = await env.BRAIN_KV.get("CONTEXT_PROPOSALS");
+            const existing = existingRaw ? JSON.parse(existingRaw) as ContextProposal[] : [];
+            const existingProposalNames = new Set(existing.map(p => p.suggested_name));
+
+            const fresh = newProposals
+              .filter(p => !existingProposalNames.has(p.suggested_name))
+              .map(p => ({
+                ...p,
+                context_type: "thematic" as const,
+                source_tags: tagSamples
+                  .filter(t => p.suggested_name.includes(t.tag) || t.tag.includes(p.suggested_name))
+                  .map(t => t.tag),
+                created_at: new Date().toISOString(),
+              }));
+
+            if (fresh.length > 0) {
+              await saveContextProposals([...existing, ...fresh], env);
+            }
+          }
+        }
+      } catch { /* skip parse failures */ }
+    }
+  } catch (err) {
+    console.log(JSON.stringify({ event: "consolidation", step: "context_proposals", error: err instanceof Error ? err.message : "unknown" }));
+  }
+
+  // 7. Rebuild init cache if anything changed
+  if (contextsUpdated > 0) {
+    await rebuildInitCache(db, env);
+  }
+
+  return { contexts_updated: contextsUpdated };
 }
 
 export async function getPipelineHistory(env: Env): Promise<unknown[]> {
@@ -581,7 +551,7 @@ export async function runConsolidationPipeline(
   skipped: boolean;
   step1?: { scored: number };
   step2a?: { insights_created: number };
-  step2b?: { anchors_consolidated: string[] };
+  step3?: { contexts_updated: number };
   ms: number;
 }> {
   const t0 = Date.now();
@@ -607,14 +577,14 @@ export async function runConsolidationPipeline(
     const step2a = await stepInsights(db, env);
     console.log(JSON.stringify({ event: "consolidation", step: "insights", result: { insights_created: step2a.insights_created, processed: step2a.processed_ids.length } }));
 
-    const step2b = await stepConsolidate(db, env, step2a.processed_ids, step2a.insight_ids);
-    console.log(JSON.stringify({ event: "consolidation", step: "consolidate", result: step2b }));
+    const step3 = await stepContexts(db, env);
+    console.log(JSON.stringify({ event: "consolidation", step: "contexts", result: step3 }));
 
     const result = {
       skipped: false,
       step1,
       step2a: { insights_created: step2a.insights_created },
-      step2b,
+      step3,
       ms: Date.now() - t0,
     };
 

@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from "react";
+import { useParams, useNavigate } from "react-router-dom";
 import { api, type Node } from "@/lib/api";
 import { useQuery, setQueryData } from "@/lib/store";
 import { relativeTime } from "@/lib/constants";
@@ -136,8 +137,9 @@ export function Insights() {
     api.nodes.search({ tags: "insight", sort: "newest", limit: "50" }).then((r) => r.results)
   );
   const nodes = data ?? [];
+  const { id: selectedId } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showReviewed, setShowReviewed] = useState(false);
   // Track exiting items: id → action type, stays visible briefly before moving to reviewed
   const [exiting, setExiting] = useState<Record<string, "validated" | "dismissed">>({});
@@ -207,7 +209,7 @@ export function Insights() {
                       node={node}
                       onValidate={(n) => handleAction(n, "validate")}
                       onDismiss={(n) => handleAction(n, "dismiss")}
-                      onSelect={(id) => setSelectedId((prev) => prev === id ? null : id)}
+                      onSelect={(id) => navigate(selectedId === id ? "/insights" : `/insights/${id}`)}
                       busy={busyId === node.id}
                       exiting={exiting[node.id]}
                     />
@@ -238,7 +240,7 @@ export function Insights() {
                         <ReviewedRow
                           key={node.id}
                           node={node}
-                          onSelect={(id) => setSelectedId((prev) => prev === id ? null : id)}
+                          onSelect={(id) => navigate(selectedId === id ? "/insights" : `/insights/${id}`)}
                         />
                       ))}
                     </div>
@@ -256,8 +258,8 @@ export function Insights() {
           <NodeDetail
             key={selectedId}
             nodeId={selectedId}
-            onClose={() => setSelectedId(null)}
-            onDeleted={() => setSelectedId(null)}
+            onClose={() => navigate("/insights")}
+            onDeleted={() => navigate("/insights")}
           />
         </div>
       )}

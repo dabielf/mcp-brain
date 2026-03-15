@@ -6,13 +6,15 @@ import { createType, listTypes, updateType, deleteType } from "./types.js";
 import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, updateTag, linkManager, forgottenNodes, exploreConnections, batchUpdate } from "./nodes.js";
 import { setSetting } from "./settings.js";
 import { listPlaybooks, loadPlaybook, managePlaybook } from "./playbooks.js";
-import { saveContext, loadContext, listContexts, clearContext, initContext } from "./context.js";
+import { createContext, getContext, updateContext, deleteContext, listContextsFn, searchContexts, rebuildInitCache, clearContextProposal, initContext } from "./contexts.js";
+import { nodes } from "./schema.js";
+import { eq } from "drizzle-orm";
 
 export function createMcpBrainServer(env: Env, db: Database) {
   const server = new McpServer({
     name: "mcp-brain",
     version: "1.0.0",
-    description: "The user's personal knowledge graph — a second brain that stores thoughts, tasks, people, resources, projects, and any other nodes with semantic search, auto-linking, and deduplication. Use these tools whenever the user asks about their own knowledge, memories, or tasks.",
+    description: "The user's personal knowledge graph — a second brain that stores thoughts, tasks, people, resources, projects, and persistent context summaries. Features semantic search, deduplication, live-computed connections, and an automatic consolidation pipeline that detects patterns and maintains living context summaries. Use these tools whenever the user asks about their own knowledge, memories, or tasks.",
   });
 
   server.registerTool(
@@ -75,7 +77,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
   server.registerTool(
     "create_node",
     {
-      description: "Save something to the user's brain. Available core types: action, goal, thought, person, resource, project. Use list_types to see all types including custom ones. Auto-deduplicates, resolves tags, and auto-links to related nodes. Always share what was created (new vs deduped) so the user knows. For person nodes: include distinguishing context (role, relationship, how you met) — not just the name. If the response includes near_match, a similar person already exists and you should ask the user if it's the same person before proceeding.",
+      description: "Save something to the user's brain. Available core types: action, goal, thought, person, resource, project. Use list_types to see all types including custom ones. Auto-deduplicates and resolves tags. Automatically creates a context summary for new person and project nodes. Always share what was created (new vs deduped) so the user knows. For person nodes: include distinguishing context (role, relationship, how you met) — not just the name. If the response includes near_match, a similar person already exists and you should ask the user if it's the same person before proceeding.",
       inputSchema: {
         type: z.string().min(1).describe("Node type (must exist — use list_types to check, create_type to add)"),
         metadata: z.record(z.string(), z.unknown()).describe("Node data — must include the type's primary field (e.g. content, name, title)"),
@@ -84,6 +86,42 @@ export function createMcpBrainServer(env: Env, db: Database) {
     },
     async ({ type, metadata, tags }) => {
       const result = await createNode(type, metadata as Record<string, unknown>, tags, db, env);
+      // Rebuild init cache when actions change so init_context stays fresh
+      if (type === "action") rebuildInitCache(db, env).catch(() => {});
+
+      if (result.created) {
+        const meta = result.metadata as Record<string, unknown>;
+        const nodeName = (meta.name as string) ?? '';
+
+        // Auto-create contexts — awaited (not fire-and-forget) because
+        // the Worker may terminate before the embed completes otherwise
+        if (type === 'person' && nodeName && !meta.is_user) {
+          const ctxName = `person:${nodeName.toLowerCase().trim().replace(/\s+/g, '-')}`;
+          const role = (meta.role as string) || (meta.context as string) || '';
+          try {
+            await createContext({
+              name: ctxName,
+              contextType: 'thematic',
+              content: `# ${nodeName}\n\n${role || 'Nouvelle personne ajoutée.'}`,
+              metadata: { source_node_type: 'person' },
+            }, db, env);
+          } catch { /* context already exists or embed failed — not fatal */ }
+        }
+
+        if (type === 'project' && nodeName) {
+          const ctxName = `project:${nodeName.toLowerCase().trim().replace(/\s+/g, '-')}`;
+          const desc = (meta.description as string) || '';
+          try {
+            await createContext({
+              name: ctxName,
+              contextType: 'thematic',
+              content: `# ${nodeName}\n\n${desc || 'Nouveau projet.'}`,
+              metadata: { source_node_type: 'project' },
+            }, db, env);
+          } catch { /* context already exists or embed failed — not fatal */ }
+        }
+      }
+
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
@@ -91,7 +129,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
   server.registerTool(
     "search_nodes",
     {
-      description: "Search the user's personal knowledge graph. Core types: action, goal, thought, person, resource, project. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect. Also supports chronological browsing — use sort='newest' to find recent items. Trigger phrases: 'what did I save recently', 'what was I working on', 'show me recent'.",
+      description: "Search the user's personal knowledge graph. Core types: action, goal, thought, person, resource, project. Semantic search — works with natural language in French and English. Set include_links to true when you need to see how results connect. Also supports chronological browsing — use sort='newest' to find recent items. Also returns matching contexts (living summaries) alongside node results when a query is provided — contexts appear in the 'contexts' array of the response. Trigger phrases: 'what did I save recently', 'what was I working on', 'show me recent'.",
       inputSchema: {
         query: z.string().optional().describe("Search query (works in French and English). Optional when sort is 'newest' or 'oldest'"),
         type: z.string().optional().describe("Filter by node type"),
@@ -107,8 +145,18 @@ export function createMcpBrainServer(env: Env, db: Database) {
       if (sort === "relevance" && !query) {
         return { content: [{ type: "text", text: JSON.stringify({ error: "A query is required when sort is 'relevance'. Provide a search query or use sort='newest' to browse chronologically." }) }] };
       }
-      const result = await searchNodes(query ?? null, type ?? null, tags ?? null, limit, include_links, sort, since ?? null, min_importance ?? null, db, env);
-      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+      const [nodeResults, contextMatches] = await Promise.all([
+        searchNodes(query ?? null, type ?? null, tags ?? null, limit, include_links, sort, since ?? null, min_importance ?? null, db, env),
+        query
+          ? searchContexts(query, db, env, 3).then(rows => rows.map(c => ({
+              name: c.name, context_type: c.contextType,
+              content: c.content,
+              has_pending_updates: c.pendingUpdates != null,
+              pinned: c.pinned, score: c.score,
+            })))
+          : Promise.resolve([]),
+      ]);
+      return { content: [{ type: "text", text: JSON.stringify({ contexts: contextMatches, ...nodeResults as Record<string, unknown> }, null, 2) }] };
     }
   );
 
@@ -124,6 +172,9 @@ export function createMcpBrainServer(env: Env, db: Database) {
     },
     async ({ node_id, metadata, tags }) => {
       const result = await updateNode(node_id, (metadata as Record<string, unknown>) ?? null, tags ?? null, db, env);
+      // If this was an action node, rebuild init cache so resolved status propagates
+      const [nodeRow] = await db.select({ type: nodes.type }).from(nodes).where(eq(nodes.id, node_id));
+      if (nodeRow?.type === "action") rebuildInitCache(db, env).catch(() => {});
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
@@ -223,7 +274,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
   server.registerTool(
     "trigger_consolidation",
     {
-      description: "Manually trigger the consolidation pipeline — scores node importance, detects cross-cutting insights, and enriches anchor nodes (person, project, resource, insights) with new material. Normally runs hourly via cron.",
+      description: "Run the consolidation pipeline manually: scores node importance, detects cross-cutting insights, and proposes context updates based on new nodes and insights. Normally runs hourly via cron.",
     },
     async () => {
       const { runConsolidationPipeline } = await import("./consolidation.js");
@@ -343,49 +394,93 @@ export function createMcpBrainServer(env: Env, db: Database) {
   );
 
   server.registerTool(
-    "manage_quick_context",
+    "manage_context",
     {
-      description: "Save or load ephemeral session context for handoff between agent windows. On 'sync': save a summary of the current session. On 'init': list/load to resume where you left off. Contexts auto-expire after 24h. Trigger phrases: 'sync', 'init', 'save context', 'resume context', 'where did we leave off', 'pass the torch'.",
+      description:
+        "Create, update, delete, list, or get persistent contexts — living summaries that serve as the agent's starting layer of knowledge. " +
+        "Three types: 'personal' (user profile synthesis, always loaded at init), 'quick' (session handoff between conversations), 'thematic' (project/topic summaries, auto-created for new person/project nodes). " +
+        "All hot contexts are loaded at init for instant access. The consolidation pipeline proposes updates via the pending_updates field — review them with the user, then merge accepted updates into the content and set pending_updates to null. " +
+        "Trigger: 'save context', 'update context', 'create context for X', 'sync', 'what contexts exist', 'resume'.",
       inputSchema: {
-        action: z.enum(["save", "load", "list", "clear"]).describe("save: write session context. load: read by label. list: show all active contexts. clear: delete by label."),
-        label: z.string().min(1).max(100).optional().describe("Context label (required for save/load/clear, auto-generated by agent — e.g. 'mcp-brain-kv-feature')"),
-        project: z.string().optional().describe("Project name (for save)"),
-        status: z.string().optional().describe("Current status — e.g. 'in-progress', 'blocked', 'ready-for-review' (for save)"),
-        summary: z.string().optional().describe("Rich summary of the session: what was discussed, decided, built. Be thorough — this is the handoff note to the next agent. (required for save)"),
-        next_steps: z.array(z.string()).optional().describe("Concrete next steps (for save)"),
-        open_questions: z.array(z.string()).optional().describe("Unresolved questions (for save)"),
-        relevant_files: z.array(z.string()).optional().describe("Key file paths for context (for save)"),
+        action: z.enum(["create", "update", "delete", "list", "get"]).describe("Operation to perform"),
+        name: z.string().max(100).optional().describe("Context name (required for create/update/delete/get)"),
+        context_type: z.enum(["personal", "quick", "thematic"]).optional().describe("Required for create"),
+        content: z.string().optional().describe("The living summary text (required for create)"),
+        metadata: z.record(z.string(), z.unknown()).optional().describe("Extra data. For quick: {project, status, next_steps[], open_questions[], relevant_files[]}"),
+        pinned: z.boolean().optional().describe("Pin to keep always loaded at init"),
+        pending_updates: z.array(z.unknown()).nullable().optional().describe("Set to null to clear after review"),
       },
     },
-    async ({ action, label, project, status, summary, next_steps, open_questions, relevant_files }) => {
-      if (action === "save") {
-        if (!label) return { content: [{ type: "text", text: JSON.stringify({ error: "label is required for save." }) }] };
-        if (!summary) return { content: [{ type: "text", text: JSON.stringify({ error: "summary is required for save." }) }] };
-        const result = await saveContext({ label, project, status, summary, next_steps, open_questions, relevant_files }, env);
-        return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
-      }
-      if (action === "load") {
-        if (!label) return { content: [{ type: "text", text: JSON.stringify({ error: "label is required for load." }) }] };
-        const result = await loadContext(label, env);
-        return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
-      }
+    async ({ action, name, context_type, content, metadata, pinned, pending_updates }) => {
       if (action === "list") {
-        const result = await listContexts(env);
-        return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+        const rows = await listContextsFn(db, env, {
+          contextType: context_type,
+          pinned,
+        });
+        return { content: [{ type: "text" as const, text: JSON.stringify(rows, null, 2) }] };
       }
-      if (action === "clear") {
-        if (!label) return { content: [{ type: "text", text: JSON.stringify({ error: "label is required for clear." }) }] };
-        const result = await clearContext(label, env);
-        return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+
+      if (action === "get") {
+        if (!name) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "name is required for get." }) }] };
+        const row = await getContext(name, db, env);
+        if (!row) return { content: [{ type: "text" as const, text: JSON.stringify({ error: `No context found with name "${name}".` }) }] };
+        // KV quick contexts return plain strings; DB rows return Date objects
+        const lastTouched = row.lastTouched instanceof Date ? row.lastTouched.toISOString() : row.lastTouched;
+        const createdAt = row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt;
+        return { content: [{ type: "text" as const, text: JSON.stringify({
+          name: row.name,
+          context_type: row.contextType,
+          content: row.content,
+          metadata: row.metadata,
+          pinned: row.pinned,
+          pending_updates: row.pendingUpdates,
+          last_touched: lastTouched,
+          created_at: createdAt,
+        }, null, 2) }] };
       }
-      return { content: [{ type: "text", text: JSON.stringify({ error: `Unknown action: "${action}".` }) }] };
+
+      if (action === "create") {
+        if (!name) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "name is required for create." }) }] };
+        if (!content) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "content is required for create." }) }] };
+        if (!context_type) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "context_type is required for create." }) }] };
+        const result = await createContext(
+          { name, contextType: context_type, content, metadata: (metadata as Record<string, unknown>) ?? {}, pinned: pinned ?? (context_type === "personal") },
+          db,
+          env
+        );
+        await clearContextProposal(name, env).catch(() => {});
+        await rebuildInitCache(db, env);
+        return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+      }
+
+      if (action === "update") {
+        if (!name) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "name is required for update." }) }] };
+        const updates: Record<string, unknown> = {};
+        if (content !== undefined) updates.content = content;
+        if (context_type !== undefined) updates.contextType = context_type;
+        if (metadata !== undefined) updates.metadata = metadata;
+        if (pinned !== undefined) updates.pinned = pinned;
+        if (pending_updates !== undefined) updates.pendingUpdates = pending_updates;
+        const result = await updateContext(name, updates, db, env);
+        await rebuildInitCache(db, env);
+        return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+      }
+
+      if (action === "delete") {
+        if (!name) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "name is required for delete." }) }] };
+        const result = await deleteContext(name, db, env);
+        await rebuildInitCache(db, env);
+        return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+      }
+
+      return { content: [{ type: "text" as const, text: JSON.stringify({ error: `Unknown action: "${action}".` }) }] };
     }
   );
 
   server.registerTool(
     "init_context",
     {
-      description: "Initialize a conversation session. Call this once at the start of every conversation when the user says 'init', 'initialize', or 'check in'. Returns everything in one call: quick contexts (session handoffs, if any), user profile, recent nodes, pending actions, insights, and optionally a playbook. Use quick_contexts to resume a session, and the rest to understand who the user is and what's going on.",
+      description: "Initialize a conversation session. Call this once at the start of every conversation when the user says 'init', 'initialize', or 'check in'. Returns everything in one call from KV cache (instant): personal context (user profile), quick_contexts (session handoffs), hot_contexts (active project/topic summaries), actions (open tasks), context_proposals (new contexts suggested by consolidation — review with user), and optionally a playbook. If any context has pending_updates, review the consolidation's suggestions with the user.",
       inputSchema: {
         playbook: z.string().nullable().optional().default("daily-focus").describe("Playbook to load (default: 'daily-focus', null to skip)"),
       },

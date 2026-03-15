@@ -1,13 +1,12 @@
 import { useState, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { NodeList } from "@/components/node-list";
 import { NodeDetail } from "@/components/node-detail";
 
 export function Explorer() {
+  const { id: selectedId } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [selectedId, setSelectedId] = useState<string | null>(
-    searchParams.get("id")
-  );
   const [history, setHistory] = useState<string[]>([]);
 
   const tagsParam = searchParams.get("tags");
@@ -16,42 +15,40 @@ export function Explorer() {
   // Selecting from list = new browsing context, clear history
   const handleSelect = useCallback((id: string | null) => {
     setHistory([]);
-    setSelectedId(id);
-  }, []);
+    navigate(id ? `/explorer/${id}` : "/explorer");
+  }, [navigate]);
 
   // Drilling into a related node from the detail panel
   const handleNavigate = useCallback((id: string) => {
-    setSelectedId((prev) => {
-      if (prev) setHistory((h) => [...h, prev]);
-      return id;
-    });
-  }, []);
+    if (selectedId) setHistory((h) => [...h, selectedId]);
+    navigate(`/explorer/${id}`);
+  }, [navigate, selectedId]);
 
   const handleBack = useCallback(() => {
     setHistory((prev) => {
       const next = [...prev];
       const backId = next.pop();
-      if (backId) setSelectedId(backId);
+      if (backId) navigate(`/explorer/${backId}`);
       return next;
     });
-  }, []);
+  }, [navigate]);
 
   const handleDeleted = useCallback(() => {
-    setSelectedId(null);
+    navigate("/explorer");
     setHistory([]);
-  }, []);
+  }, [navigate]);
 
   const handleClose = useCallback(() => {
-    setSelectedId(null);
+    navigate("/explorer");
     setHistory([]);
-  }, []);
+  }, [navigate]);
 
   return (
     <div className="flex h-full">
       {/* Left panel — node list */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 border-r border-[#2a2a4a]">
         <NodeList
-          selectedId={selectedId}
+          selectedId={selectedId ?? null}
           onSelect={handleSelect}
           initialTags={initialTags}
         />

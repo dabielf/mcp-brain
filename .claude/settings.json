@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd /Users/optimaliste/Documents/Code/CloudFlare/mcp-brain && npx tsc --noEmit --pretty 2>&1 | head -20"
+          }
+        ]
+      }
+    ]
+  }
+}

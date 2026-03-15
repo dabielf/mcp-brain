@@ -9,6 +9,7 @@ import {
   BookMarked,
   Sparkles,
   BookOpen,
+  Layers,
   Activity,
   Settings,
 } from "lucide-react";
@@ -29,6 +30,7 @@ const nav = [
     { to: "/resources", label: "Resources", icon: BookMarked },
   ]},
   { section: "System", items: [
+    { to: "/contexts", label: "Contexts", icon: Layers },
     { to: "/playbooks", label: "Playbooks", icon: BookOpen },
     { to: "/settings", label: "Settings", icon: Settings },
   ]},

@@ -6,6 +6,7 @@ import { listTypes } from "./types.js";
 import { getSetting, setSetting } from "./settings.js";
 import { runConsolidationPipeline, getPipelineHistory } from "./consolidation.js";
 import { listPlaybooks, loadPlaybook, managePlaybook } from "./playbooks.js";
+import { createContext, getContext, updateContext, deleteContext, listContextsFn } from "./contexts.js";
 
 export type ApiContext = { db: Database; env: Env };
 
@@ -140,6 +141,43 @@ export async function handleApiRequest(
     const name = decodeURIComponent(path.split("/").pop()!);
     try {
       return json(await managePlaybook("delete", name, null, null, ctx.db, ctx.env));
+    } catch (e: any) {
+      return json({ error: e.message }, 400);
+    }
+  }
+
+  // Contexts
+  if (path === "/api/contexts" && request.method === "GET") {
+    return json(await listContextsFn(ctx.db, ctx.env));
+  }
+  if (path.match(/^\/api\/contexts\/[^/]+$/) && request.method === "GET") {
+    const name = decodeURIComponent(path.split("/").pop()!);
+    const row = await getContext(name, ctx.db, ctx.env);
+    if (!row) return json({ error: "Not found" }, 404);
+    return json(row);
+  }
+  if (path === "/api/contexts" && request.method === "POST") {
+    const body = await request.json() as { name: string; contextType?: string; content: string; metadata?: Record<string, unknown>; pinned?: boolean };
+    if (!body.name || !body.content) return json({ error: "name and content are required" }, 400);
+    try {
+      return json(await createContext(body, ctx.db, ctx.env), 201);
+    } catch (e: any) {
+      return json({ error: e.message }, 400);
+    }
+  }
+  if (path.match(/^\/api\/contexts\/[^/]+$/) && request.method === "PATCH") {
+    const name = decodeURIComponent(path.split("/").pop()!);
+    const body = await request.json() as { content?: string; metadata?: Record<string, unknown>; pinned?: boolean; pendingUpdates?: unknown[] | null };
+    try {
+      return json(await updateContext(name, body, ctx.db, ctx.env));
+    } catch (e: any) {
+      return json({ error: e.message }, 400);
+    }
+  }
+  if (path.match(/^\/api\/contexts\/[^/]+$/) && request.method === "DELETE") {
+    const name = decodeURIComponent(path.split("/").pop()!);
+    try {
+      return json(await deleteContext(name, ctx.db, ctx.env));
     } catch (e: any) {
       return json({ error: e.message }, 400);
     }

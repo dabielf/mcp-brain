@@ -298,6 +298,24 @@ export const api = {
         ["/playbooks"],
       ),
   },
+  contexts: {
+    list: () => cachedGet<ContextSummary[]>("/contexts", 60_000),
+    get: (name: string) => cachedGet<ContextDetail>(`/contexts/${encodeURIComponent(name)}`, 60_000),
+    create: (data: { name: string; contextType?: string; content: string; metadata?: Record<string, unknown>; pinned?: boolean }) =>
+      mutate<{ name: string; created: boolean }>("/contexts", { method: "POST", body: JSON.stringify(data) }, ["/contexts"]),
+    update: (name: string, data: { content?: string; metadata?: Record<string, unknown>; pinned?: boolean; pendingUpdates?: unknown[] | null }) =>
+      mutate<{ name: string; updated: boolean }>(
+        `/contexts/${encodeURIComponent(name)}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+        ["/contexts", `/contexts/${encodeURIComponent(name)}`],
+      ),
+    delete: (name: string) =>
+      mutate<{ name: string; deleted: boolean }>(
+        `/contexts/${encodeURIComponent(name)}`,
+        { method: "DELETE" },
+        ["/contexts"],
+      ),
+  },
   cache: { invalidate },
 };
 
@@ -399,6 +417,28 @@ export type PlaybookSummary = {
 export type Playbook = {
   name: string;
   content: string;
+};
+
+export type ContextSummary = {
+  name: string;
+  contextType: string;
+  content: string;
+  metadata: Record<string, unknown>;
+  pinned: boolean;
+  lastTouched: string;
+  createdAt: string;
+};
+
+export type ContextDetail = {
+  name: string;
+  contextType: string;
+  content: string;
+  metadata: Record<string, unknown>;
+  pinned: boolean;
+  pendingUpdates: unknown[] | null;
+  lastTouched: string;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export { ApiError };

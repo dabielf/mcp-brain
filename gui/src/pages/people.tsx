@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useParams, useNavigate } from "react-router-dom";
 import { api, type Node } from "@/lib/api";
 import { useQuery, setQueryData } from "@/lib/store";
 import { getNodeLabel } from "@/lib/constants";
@@ -83,12 +83,12 @@ export function People() {
     api.nodes.search({ type: "person", sort: "newest", limit: "50" }).then((r) => r.results)
   );
   const nodes = data ?? [];
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { id: selectedId } = useParams<{ id: string }>();
+  const navigate = useNavigate();
 
   const handleDeleted = () => {
-    const id = selectedId;
-    setSelectedId(null);
-    if (id) setQueryData("nodes:person", nodes.filter((n) => n.id !== id));
+    if (selectedId) setQueryData("nodes:person", nodes.filter((n) => n.id !== selectedId));
+    navigate("/people");
   };
 
   return (
@@ -121,7 +121,7 @@ export function People() {
               <PersonCard
                 key={node.id}
                 node={node}
-                onClick={() => setSelectedId(node.id)}
+                onClick={() => navigate(`/people/${node.id}`)}
               />
             ))}
           </div>
@@ -134,7 +134,7 @@ export function People() {
           <NodeDetail
             key={selectedId}
             nodeId={selectedId}
-            onClose={() => setSelectedId(null)}
+            onClose={() => navigate("/people")}
             onDeleted={handleDeleted}
           />
         </div>

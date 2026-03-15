@@ -1,4 +1,4 @@
-import { pgTable, text, uuid, jsonb, index, timestamp, primaryKey, integer, real } from "drizzle-orm/pg-core";
+import { pgTable, text, uuid, jsonb, index, timestamp, primaryKey, integer, real, boolean } from "drizzle-orm/pg-core";
 import { vector } from "drizzle-orm/pg-core";
 
 export const nodeTypes = pgTable(
@@ -98,5 +98,27 @@ export const playbooks = pgTable(
   },
   (table) => [
     index("mb_playbooks_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
+  ]
+);
+
+export const contexts = pgTable(
+  "mb_contexts",
+  {
+    name: text("name").primaryKey(),
+    contextType: text("context_type").notNull().default("thematic"),
+    content: text("content").notNull().default(""),
+    pendingUpdates: jsonb("pending_updates").$type<unknown[] | null>(),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
+    embedding: vector("embedding", { dimensions: 1024 }),
+    lastTouched: timestamp("last_touched", { withTimezone: true }).notNull(),
+    pinned: boolean("pinned").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("idx_mb_contexts_type").on(table.contextType),
+    index("idx_mb_contexts_last_touched").on(table.lastTouched),
+    index("idx_mb_contexts_pinned").on(table.pinned),
+    index("idx_mb_contexts_embedding").using("hnsw", table.embedding.op("vector_cosine_ops")),
   ]
 );
