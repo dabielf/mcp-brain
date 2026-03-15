@@ -1,9 +1,8 @@
 import { eq, sql, or, and, inArray, cosineDistance } from "drizzle-orm";
 import type { Env } from "./env.js";
 import type { Database } from "./database.js";
-import { embed, callLLM, cleanJsonResponse } from "./ai.js";
-import { getSetting, setSetting } from "./settings.js";
-import { contexts, nodes, nodeTags, tags } from "./schema.js";
+import { embed } from "./ai.js";
+import { contexts, nodes, nodeTags } from "./schema.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -41,12 +40,6 @@ const INIT_CACHE_KEY = "INIT:cache";
 // ---------------------------------------------------------------------------
 
 export async function createContext(input: ContextInput, db: Database, env: Env): Promise<{ name: string; created: boolean }> {
-  const result = await createContextNoCache(input, db, env);
-  rebuildInitCache(db, env).catch(() => {});
-  return result;
-}
-
-export async function createContextNoCache(input: ContextInput, db: Database, env: Env): Promise<{ name: string; created: boolean }> {
   // Check existence BEFORE insert so we can accurately report created: false on conflict
   const [pre] = await db.select({ name: contexts.name }).from(contexts).where(eq(contexts.name, input.name));
   if (pre) return { name: input.name, created: false };
@@ -67,6 +60,7 @@ export async function createContextNoCache(input: ContextInput, db: Database, en
     updatedAt: now,
   }).onConflictDoNothing();
 
+  rebuildInitCache(db, env).catch(() => {});
   return { name: input.name, created: true };
 }
 
@@ -311,159 +305,3 @@ export async function clearContextProposal(name: string, env: Env) {
   await saveContextProposals(filtered, env);
 }
 
-// ---------------------------------------------------------------------------
-// Migration
-// ---------------------------------------------------------------------------
-
-export async function migrateToContexts(db: Database, env: Env): Promise<{ migrated: boolean; reason?: string }> {
-  // Guard: run once
-  const alreadyMigrated = await getSetting<boolean>("contexts_migrated", db, env);
-  if (alreadyMigrated) return { migrated: false, reason: "already migrated" };
-
-  // 1. Fetch user profile node
-  const [profileNode] = await db
-    .select({ id: nodes.id, metadata: nodes.metadata })
-    .from(nodes)
-    .where(
-      and(
-        eq(nodes.type, "person"),
-        sql`(${nodes.metadata}->>'is_user')::boolean = true`
-      )
-    );
-
-  // 2. Fetch all quick contexts from KV
-  const listed = await env.BRAIN_KV.list({ prefix: "CTX:" });
-  const kvReads = await Promise.all(
-    listed.keys.map(async (key) => {
-      const raw = await env.BRAIN_KV.get(key.name);
-      return raw ? { key: key.name, data: JSON.parse(raw) as Record<string, unknown> } : null;
-    })
-  );
-  const quickContexts = kvReads.filter(Boolean) as { key: string; data: Record<string, unknown> }[];
-
-  // 3. Fetch project tags for thematic contexts
-  const projectTags = await db
-    .select({ name: tags.name })
-    .from(tags)
-    .where(eq(tags.kind, "project"));
-
-  // Run migrations without N fire-and-forget rebuilds
-  const promises: Promise<unknown>[] = [];
-
-  // Personal context from user profile
-  if (profileNode) {
-    const meta = profileNode.metadata as Record<string, unknown>;
-    const content = [
-      meta.identite ? `Identité: ${meta.identite}` : "",
-      meta.preferences ? `Préférences: ${meta.preferences}` : "",
-      meta.projets ? `Projets: ${meta.projets}` : "",
-      meta.relations ? `Relations: ${meta.relations}` : "",
-    ].filter(Boolean).join("\n\n");
-
-    if (content) {
-      promises.push(
-        createContextNoCache(
-          { name: "personal", contextType: "personal", content, metadata: { source: "user_profile" }, pinned: true },
-          db,
-          env
-        )
-      );
-    }
-  }
-
-  // Quick contexts from KV
-  for (const { data } of quickContexts) {
-    const label = (data.label as string) || "unknown";
-    const summary = (data.summary as string) || "";
-    promises.push(
-      createContextNoCache(
-        {
-          name: `quick:${label}`,
-          contextType: "quick",
-          content: summary,
-          metadata: { original: data },
-          pinned: false,
-        },
-        db,
-        env
-      )
-    );
-  }
-
-  await Promise.all(promises);
-
-  // Thematic contexts from project tags — sequential LLM calls (one-time migration, acceptable)
-  for (const tag of projectTags) {
-    // Fetch nodes for this project tag
-    const taggedNodeIds = await db
-      .select({ nodeId: nodeTags.nodeId })
-      .from(nodeTags)
-      .where(eq(nodeTags.tagName, tag.name));
-
-    if (taggedNodeIds.length === 0) continue;
-
-    const nodeIds = taggedNodeIds.map(r => r.nodeId);
-    const projectNodes = await db
-      .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata })
-      .from(nodes)
-      .where(inArray(nodes.id, nodeIds))
-      .limit(20);
-
-    if (projectNodes.length === 0) continue;
-
-    const nodesSummary = projectNodes
-      .map(n => `[${n.type}] ${JSON.stringify(n.metadata).slice(0, 200)}`)
-      .join("\n");
-
-    const raw = await callLLM(
-      [
-        {
-          role: "system",
-          content: "You summarize a set of knowledge graph nodes into a concise project context. Write in Markdown format: use a short ## heading for the project name, then bullet points or short paragraphs covering what the project is, its current state, and key entities involved. No JSON.",
-        },
-        {
-          role: "user",
-          content: `Project: "${tag.name}"\n\nNodes:\n${nodesSummary}`,
-        },
-      ],
-      512,
-      env,
-      db
-    );
-
-    // callLLM returns string directly
-    const content = raw.trim();
-    if (content) {
-      await createContextNoCache(
-        {
-          name: `project:${tag.name}`,
-          contextType: "thematic",
-          content,
-          metadata: { source: "project_tag", tag: tag.name },
-          pinned: false,
-        },
-        db,
-        env
-      );
-    }
-  }
-
-  // Single cache rebuild at the end
-  await rebuildInitCache(db, env);
-
-  await setSetting("contexts_migrated", true, db, env);
-  return { migrated: true };
-}
-
-export async function cleanupPersonFacets(db: Database, env: Env): Promise<void> {
-  const done = await getSetting<boolean>('facets_cleaned', db, env);
-  if (done) return;
-
-  await db.update(nodes).set({
-    metadata: sql`${nodes.metadata} - 'identité' - 'préférences' - 'projets' - 'relations'`,
-  }).where(
-    sql`${nodes.type} = 'person' AND (${nodes.metadata}->>'is_user')::boolean = true`
-  );
-
-  await setSetting('facets_cleaned', true, db, env);
-}
