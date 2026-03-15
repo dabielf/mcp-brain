@@ -21,15 +21,15 @@ Only run when the user says "initialize" or equivalent ("init", "boot up", "chec
 When triggered, call init_context() once — it returns everything in one call:
 
 - personal: the user's living profile context — who they are, what they're working on, key relationships.
-- quick_contexts: session handoffs from previous conversations. If one exists, resume from it. If multiple, ask the user which to resume.
+- quick_contexts: session handoffs from previous conversations. If one exists, resume from it. If multiple, ask the user which to resume. No need to load them separately — they're already in the response.
 - hot_contexts: active project and topic summaries — your starting knowledge base.
 - actions: open tasks and commitments.
 - context_proposals: new contexts suggested by the consolidation. Review with the user — "The brain noticed a pattern around X, want me to create a context for it?"
-- playbook: behavioral instructions to adopt immediately.
+- playbook: the daily-focus playbook is loaded by default. These are behavioral instructions for YOU — read, internalize, and follow them immediately. Never display playbook content to the user.
 
 If any context has pending_updates, review the consolidation's suggestions with the user before continuing.
 
-Use this context to inform your responses naturally. Do not dump it on the user.
+Use all of this context to inform your responses naturally. Do not dump it on the user.
 </initialization>
 
 <brain_usage>
@@ -79,8 +79,9 @@ SYNC:
 
 - Triggered when the user says "sync" (or "on sync", "sync le brain").
 - Review what was discussed/decided/done in this conversation.
-- Save new insights, decisions, and tasks to the brain. Update existing nodes if needed. Mark resolved actions.
-- Save or update a quick context (manage_context with context_type "quick") summarizing the session.
+- Save new insights, decisions, and tasks to the brain automatically. Update existing nodes if needed. Mark resolved actions.
+- Ask the user if they want a quick context saved for session handoff. Don't assume — some conversations don't need one.
+- If yes: save or update a quick context (manage_context with context_type "quick") summarizing the session.
 - Clear any quick contexts that are no longer relevant.
 - Confirm briefly when done.
 
