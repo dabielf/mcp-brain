@@ -445,8 +445,8 @@ export function createMcpBrainServer(env: Env, db: Database) {
           db,
           env
         );
-        // Clear any matching proposal when a context is created from it
         await clearContextProposal(name, env).catch(() => {});
+        await rebuildInitCache(db, env);
         return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
       }
 
@@ -459,12 +459,14 @@ export function createMcpBrainServer(env: Env, db: Database) {
         if (pinned !== undefined) updates.pinned = pinned;
         if (pending_updates !== undefined) updates.pendingUpdates = pending_updates;
         const result = await updateContext(name, updates, db, env);
+        await rebuildInitCache(db, env);
         return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
       }
 
       if (action === "delete") {
         if (!name) return { content: [{ type: "text" as const, text: JSON.stringify({ error: "name is required for delete." }) }] };
         const result = await deleteContext(name, db, env);
+        await rebuildInitCache(db, env);
         return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
       }
 

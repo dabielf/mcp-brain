@@ -61,7 +61,6 @@ export async function createContext(input: ContextInput, db: Database, env: Env)
     updatedAt: now,
   }).onConflictDoNothing();
 
-  rebuildInitCache(db, env).catch(() => {});
   return { name: input.name, created: true };
 }
 
@@ -112,7 +111,6 @@ export async function updateContext(
 
   await db.update(contexts).set(setClause).where(eq(contexts.name, name));
 
-  rebuildInitCache(db, env).catch(() => {});
   return { name, updated: true };
 }
 
@@ -125,7 +123,6 @@ export async function deleteContext(name: string, db: Database, env: Env): Promi
   if (!existing) return { name, deleted: false };
 
   await db.delete(contexts).where(eq(contexts.name, name));
-  rebuildInitCache(db, env).catch(() => {});
   return { name, deleted: true };
 }
 
