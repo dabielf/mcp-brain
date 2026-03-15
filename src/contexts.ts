@@ -17,11 +17,21 @@ export interface ContextInput {
   pinned?: boolean;
 }
 
+export interface ContextProposal {
+  suggested_name: string;
+  context_type: "thematic";
+  reason: string;
+  suggested_content: string;
+  source_tags: string[];
+  created_at: string;
+}
+
 export interface InitCache {
   personal: { name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; lastTouched: string } | null;
   quick: { name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; lastTouched: string }[];
   hot: { name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; lastTouched: string }[];
   actions: { id: string; type: string; metadata: Record<string, unknown>; tags: string[]; created_at: string; importance: number | null }[];
+  context_proposals: ContextProposal[];
 }
 
 const INIT_CACHE_KEY = "INIT:cache";
@@ -260,11 +270,16 @@ export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
     lastTouched: r.lastTouched.toISOString(),
   });
 
+  // Read context proposals from KV
+  const proposalsRaw = await env.BRAIN_KV.get("CONTEXT_PROPOSALS");
+  const context_proposals: ContextProposal[] = proposalsRaw ? JSON.parse(proposalsRaw) : [];
+
   const cache: InitCache = {
     personal: personal ? toRow(personal) : null,
     quick: quick.map(toRow),
     hot: hot.map(toRow),
     actions: actionsWithTags,
+    context_proposals,
   };
 
   await env.BRAIN_KV.put(INIT_CACHE_KEY, JSON.stringify(cache));
@@ -274,6 +289,26 @@ export async function getInitCache(env: Env): Promise<InitCache | null> {
   const raw = await env.BRAIN_KV.get(INIT_CACHE_KEY);
   if (!raw) return null;
   return JSON.parse(raw) as InitCache;
+}
+
+// ---------------------------------------------------------------------------
+// Context Proposals
+// ---------------------------------------------------------------------------
+
+export async function saveContextProposals(proposals: ContextProposal[], env: Env) {
+  if (proposals.length === 0) {
+    await env.BRAIN_KV.delete("CONTEXT_PROPOSALS");
+  } else {
+    await env.BRAIN_KV.put("CONTEXT_PROPOSALS", JSON.stringify(proposals));
+  }
+}
+
+export async function clearContextProposal(name: string, env: Env) {
+  const raw = await env.BRAIN_KV.get("CONTEXT_PROPOSALS");
+  if (!raw) return;
+  const proposals = JSON.parse(raw) as ContextProposal[];
+  const filtered = proposals.filter(p => p.suggested_name !== name);
+  await saveContextProposals(filtered, env);
 }
 
 // ---------------------------------------------------------------------------

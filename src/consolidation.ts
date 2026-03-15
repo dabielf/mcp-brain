@@ -1,4 +1,4 @@
-import { eq, sql, isNull, inArray, and, or, cosineDistance } from "drizzle-orm";
+import { eq, sql, isNull, inArray, and, or, cosineDistance, gt, desc } from "drizzle-orm";
 import type { Env } from "./env.js";
 import type { Database } from "./database.js";
 import { nodes, nodeTypes, nodeTags, tags as tagsTable, contexts } from "./schema.js";
@@ -6,7 +6,7 @@ import { callLLM, embed, cleanJsonResponse } from "./ai.js";
 import { getSetting, setSetting } from "./settings.js";
 import { buildEmbedText } from "./validation.js";
 import { CORE_TYPES } from "./core-types.js";
-import { rebuildInitCache } from "./contexts.js";
+import { rebuildInitCache, saveContextProposals, type ContextProposal } from "./contexts.js";
 
 const CONSOLIDATION_THRESHOLD = 3;
 const MAX_ANCHORS_PER_RUN = 5;
@@ -672,7 +672,102 @@ Format: {"context-name": [{"content": "..."}], ...}`,
     console.log(JSON.stringify({ event: "consolidation", step: "contexts", error: "parse_failed" }));
   }
 
-  // 6. Rebuild init cache if anything changed
+  // 6. Propose new contexts for uncovered clusters
+
+  // Get all tags with 3+ nodes created in the last 7 days
+  const allCtx = ctxRows;
+  try {
+    const recentTagCounts = await db.select({
+      tagName: nodeTags.tagName,
+      count: sql<number>`count(*)::int`,
+    }).from(nodeTags)
+      .innerJoin(nodes, eq(nodeTags.nodeId, nodes.id))
+      .where(gt(nodes.createdAt, sql`NOW() - INTERVAL '7 days'`))
+      .groupBy(nodeTags.tagName)
+      .having(sql`count(*) >= 3`);
+
+    // Filter out tags that already have a matching context
+    const existingNames = allCtx.map(c => c.name.toLowerCase());
+    const uncoveredTags = recentTagCounts.filter(t => {
+      const tag = t.tagName.toLowerCase();
+      return !existingNames.some(name =>
+        name.includes(tag) || tag.includes(name.replace('project:', '').replace('quick:', ''))
+      );
+    });
+
+    if (uncoveredTags.length > 0) {
+      // Get sample nodes for each uncovered tag
+      const tagSamples = await Promise.all(
+        uncoveredTags.slice(0, 5).map(async (t) => {
+          const samples = await db.select({ type: nodes.type, metadata: nodes.metadata })
+            .from(nodes)
+            .innerJoin(nodeTags, eq(nodeTags.nodeId, nodes.id))
+            .where(eq(nodeTags.tagName, t.tagName))
+            .orderBy(desc(nodes.createdAt))
+            .limit(5);
+          return { tag: t.tagName, count: t.count, samples };
+        })
+      );
+
+      // Batch LLM call to generate proposals
+      const proposalPrompt = tagSamples.map(({ tag, count, samples }) => {
+        const nodeList = samples.map(n =>
+          `- [${n.type}] ${JSON.stringify(n.metadata).slice(0, 200)}`
+        ).join("\n");
+        return `=== TAG: "${tag}" (${count} recent nodes) ===\n${nodeList}`;
+      }).join("\n\n---\n\n");
+
+      const proposalResp = await callLLM([{
+        role: "user",
+        content: `You analyze a personal knowledge graph to detect emerging themes that deserve their own context summary.
+
+For each tag cluster below, decide if it represents a coherent theme worth creating a context for. If yes, write a brief Markdown summary (2-3 paragraphs with ## heading) that could serve as the initial context content.
+
+Return a JSON array of proposals. Each proposal has: suggested_name (lowercase kebab), reason (why this deserves a context), suggested_content (Markdown summary). Return [] for tags that don't need a context (too generic, already implicitly covered, etc).
+
+Format: [{"suggested_name": "...", "reason": "...", "suggested_content": "## ..."}]
+
+${proposalPrompt}`,
+      }], 2048, env, db);
+
+      try {
+        const match = cleanJsonResponse(proposalResp).match(/\[[\s\S]*\]/);
+        if (match) {
+          const newProposals = JSON.parse(match[0]) as Array<{
+            suggested_name: string;
+            reason: string;
+            suggested_content: string;
+          }>;
+
+          if (newProposals.length > 0) {
+            // Load existing proposals, append new ones (avoid duplicates by name)
+            const existingRaw = await env.BRAIN_KV.get("CONTEXT_PROPOSALS");
+            const existing = existingRaw ? JSON.parse(existingRaw) as ContextProposal[] : [];
+            const existingProposalNames = new Set(existing.map(p => p.suggested_name));
+
+            const fresh = newProposals
+              .filter(p => !existingProposalNames.has(p.suggested_name))
+              .map(p => ({
+                ...p,
+                context_type: "thematic" as const,
+                source_tags: tagSamples
+                  .filter(t => p.suggested_name.includes(t.tag) || t.tag.includes(p.suggested_name))
+                  .map(t => t.tag),
+                created_at: new Date().toISOString(),
+              }));
+
+            if (fresh.length > 0) {
+              await saveContextProposals([...existing, ...fresh], env);
+            }
+          }
+        }
+      } catch { /* skip parse failures */ }
+    }
+  } catch (err) {
+    console.log(JSON.stringify({ event: "consolidation", step: "context_proposals", error: err instanceof Error ? err.message : "unknown" }));
+  }
+
+  // 7. Rebuild init cache if anything changed
   if (contextsUpdated > 0) {
     await rebuildInitCache(db, env);
   }

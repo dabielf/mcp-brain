@@ -7,7 +7,7 @@ import { createNode, searchNodes, updateNode, deleteNode, getStats, listTags, up
 import { setSetting } from "./settings.js";
 import { listPlaybooks, loadPlaybook, managePlaybook } from "./playbooks.js";
 import { saveContext, loadContext, listContexts, clearContext, initContext } from "./context.js";
-import { createContext, getContext, updateContext, deleteContext, listContextsFn, searchContexts, rebuildInitCache, migrateToContexts } from "./contexts.js";
+import { createContext, getContext, updateContext, deleteContext, listContextsFn, searchContexts, rebuildInitCache, migrateToContexts, clearContextProposal } from "./contexts.js";
 import { nodes } from "./schema.js";
 import { eq } from "drizzle-orm";
 
@@ -453,6 +453,8 @@ export function createMcpBrainServer(env: Env, db: Database) {
           db,
           env
         );
+        // Clear any matching proposal when a context is created from it
+        await clearContextProposal(name, env).catch(() => {});
         return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
       }
 
@@ -481,7 +483,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
   server.registerTool(
     "init_context",
     {
-      description: "Initialize a conversation session. Call this once at the start of every conversation when the user says 'init', 'initialize', or 'check in'. Returns everything in one call: personal context (user profile synthesis), quick_contexts (session handoffs), hot_contexts (pinned/recent thematic contexts), pending actions, and optionally a playbook. KV-cached for fast cold starts.",
+      description: "Initialize a conversation session. Call this once at the start of every conversation when the user says 'init', 'initialize', or 'check in'. Returns everything in one call: personal context (user profile synthesis), quick_contexts (session handoffs), hot_contexts (pinned/recent thematic contexts), pending actions, context_proposals (new contexts suggested by consolidation — review with user), and optionally a playbook. KV-cached for fast cold starts.",
       inputSchema: {
         playbook: z.string().nullable().optional().default("daily-focus").describe("Playbook to load (default: 'daily-focus', null to skip)"),
       },

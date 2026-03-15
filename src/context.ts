@@ -62,6 +62,7 @@ interface InitResult {
     created_at: string;
     importance: number | null;
   }>;
+  context_proposals: unknown[];
   playbook: { name: string; content: string } | null;
 }
 
@@ -93,6 +94,7 @@ export async function initContext(
         created_at: a.created_at,
         importance: a.importance,
       })),
+      context_proposals: cache.context_proposals ?? [],
       playbook: playbook as { name: string; content: string } | null,
     };
   }
@@ -112,6 +114,7 @@ export async function initContext(
       created_at: a.created_at,
       importance: a.importance,
     })),
+    context_proposals: freshCache?.context_proposals ?? [],
     playbook: playbook as { name: string; content: string } | null,
   };
 }
