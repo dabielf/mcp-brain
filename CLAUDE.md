@@ -47,10 +47,13 @@ The brain has three layers of knowledge, each building on the previous:
 
 ## Design Philosophy
 
+- **Brain first, productivity tool second.** The brain is a living mirror of who the user is — thoughts, history, values, relationships, evolution over time. It also tracks goals, actions, and tasks — but that's an emergent property, not the primary purpose. A paused project the user is proud of, an old reflection, a past decision — these have lasting value even if not "actionable".
 - **The brain is invisible.** The end user should never see node IDs, tool names, or JSON. They just talk. The AI remembers, saves, connects, and surfaces — all behind the scenes. If the user has to learn how the system works, we've failed.
 - **Agent-first design.** The AI agent is the only interface. Every tool name, parameter, and description is optimized for agent discoverability. The agent must intuitively know which tool to call and how, without documentation. Fewer, more capable tools beat many specialized ones. Descriptions include trigger phrases. Param names are self-explanatory.
 - **Proactive, not reactive.** The brain saves things worth remembering without being asked. It surfaces relevant context when it matters. It corrects itself when corrected. The user shouldn't have to manage their own memory.
 - **Always ask: "how would an agent use this?"** before adding tools, params, or features. And: "would the user need to know this exists?" — if yes, rethink the design.
+- **Always explicit, never implicit.** Built for neurodivergent users. If something is only implied, it doesn't exist. Tool descriptions, node content, agent responses, suggestions — everything must be explicit, structured, and scannable. Ambiguity is cognitive cost.
+- **Continuity across sessions and providers.** Killer feature. Quick contexts bridge between Claude Code, Claude.ai, and any MCP client. The user can deep-research on Claude.ai, save a quick context, and pick it up in Claude Code seconds later. Starting a new session should never mean losing context. The brain eliminates the "new stranger every conversation" problem not just within one provider, but across all of them.
 
 ## Key Patterns
 
