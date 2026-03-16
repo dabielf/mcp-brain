@@ -211,7 +211,9 @@ export async function searchNodes(
   minImportance: number | null,
   db: Database,
   env: Env,
-  offset: number = 0
+  offset: number = 0,
+  metadataFilter: Record<string, unknown> | null = null,
+  metadataExclude: Record<string, unknown> | null = null,
 ): Promise<{ results: SearchResult[] }> {
   // Resolve sinceDate if provided
   let sinceDate: Date | null = null;
@@ -240,6 +242,16 @@ export async function searchNodes(
   if (sinceDate) conditions.push(sql`${nodes.createdAt} >= ${sinceDate.toISOString()}::timestamptz` as any);
   if (minImportance !== null) {
     conditions.push(sql`${nodes.importance} >= ${minImportance}` as any);
+  }
+  if (metadataFilter) {
+    for (const [key, value] of Object.entries(metadataFilter)) {
+      conditions.push(sql`(${nodes.metadata}->>${key}) = ${String(value)}` as any);
+    }
+  }
+  if (metadataExclude) {
+    for (const [key, value] of Object.entries(metadataExclude)) {
+      conditions.push(sql`(${nodes.metadata}->>${key}) IS DISTINCT FROM ${String(value)}` as any);
+    }
   }
 
   const hasTagFilter = tagFilter && tagFilter.length > 0;

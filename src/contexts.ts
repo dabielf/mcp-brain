@@ -31,6 +31,7 @@ export interface InitCache {
   quick: { name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; lastTouched: string }[];
   hot: { name: string; contextType: string; content: string; metadata: Record<string, unknown>; pinned: boolean; lastTouched: string }[];
   actions: { id: string; type: string; metadata: Record<string, unknown>; tags: string[]; created_at: string; importance: number | null }[];
+  goals: { id: string; type: string; metadata: Record<string, unknown>; tags: string[]; created_at: string; importance: number | null }[];
   context_proposals: ContextProposal[];
 }
 
@@ -284,8 +285,8 @@ export async function searchContexts(
 export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
   const cutoff = new Date(Date.now() - 72 * 60 * 60 * 1000); // 72h ago
 
-  // Parallel: hot DB contexts (non-quick) + open actions + KV quick contexts
-  const [hotRows, actionRows, kvList] = await Promise.all([
+  // Parallel: hot DB contexts (non-quick) + open actions + active goals + KV quick contexts
+  const [hotRows, actionRows, goalRows, kvList] = await Promise.all([
     db.select().from(contexts).where(
       or(
         eq(contexts.contextType, "personal"),
@@ -304,6 +305,15 @@ export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
         )
       )
       .limit(20),
+    db
+      .select({ id: nodes.id, type: nodes.type, metadata: nodes.metadata, createdAt: nodes.createdAt, importance: nodes.importance })
+      .from(nodes)
+      .where(
+        and(
+          eq(nodes.type, "goal"),
+          sql`(${nodes.metadata}->>'status') IS DISTINCT FROM 'completed'`
+        )
+      ),
     env.BRAIN_KV.list({ prefix: "CTX:quick:" }),
   ]);
 
@@ -323,31 +333,33 @@ export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
     lastTouched: (c.lastTouched ?? c.updatedAt ?? "") as string,
   }));
 
-  // Batch tag fetch for all action node IDs (avoid N+1)
-  let actionsWithTags: InitCache["actions"] = [];
-  if (actionRows.length > 0) {
-    const actionIds = actionRows.map(r => r.id);
+  // Batch tag fetch for all action + goal node IDs (avoid N+1)
+  const allNodeIds = [...actionRows, ...goalRows].map(r => r.id);
+  const tagsByNodeId = new Map<string, string[]>();
+  if (allNodeIds.length > 0) {
     const tagRows = await db
       .select({ nodeId: nodeTags.nodeId, tagName: nodeTags.tagName })
       .from(nodeTags)
-      .where(inArray(nodeTags.nodeId, actionIds));
+      .where(inArray(nodeTags.nodeId, allNodeIds));
 
-    const tagsByNodeId = new Map<string, string[]>();
     for (const tr of tagRows) {
       const list = tagsByNodeId.get(tr.nodeId) ?? [];
       list.push(tr.tagName);
       tagsByNodeId.set(tr.nodeId, list);
     }
-
-    actionsWithTags = actionRows.map(r => ({
-      id: r.id,
-      type: r.type,
-      metadata: r.metadata as Record<string, unknown>,
-      tags: tagsByNodeId.get(r.id) ?? [],
-      created_at: r.createdAt instanceof Date ? r.createdAt.toISOString() : (r.createdAt ?? ""),
-      importance: r.importance ?? null,
-    }));
   }
+
+  const hydrateRow = (r: typeof actionRows[number]) => ({
+    id: r.id,
+    type: r.type,
+    metadata: r.metadata as Record<string, unknown>,
+    tags: tagsByNodeId.get(r.id) ?? [],
+    created_at: r.createdAt instanceof Date ? r.createdAt.toISOString() : (r.createdAt ?? ""),
+    importance: r.importance ?? null,
+  });
+
+  const actionsWithTags: InitCache["actions"] = actionRows.map(hydrateRow);
+  const goalsWithTags: InitCache["goals"] = goalRows.map(hydrateRow);
 
   // Split hot DB contexts by type
   const personal = hotRows.find(r => r.contextType === "personal") ?? null;
@@ -371,6 +383,7 @@ export async function rebuildInitCache(db: Database, env: Env): Promise<void> {
     quick: quickRows,
     hot: hot.map(toRow),
     actions: actionsWithTags,
+    goals: goalsWithTags,
     context_proposals,
   };
 
@@ -407,17 +420,20 @@ export async function clearContextProposal(name: string, env: Env) {
 // Init Context
 // ---------------------------------------------------------------------------
 
+type InitNode = {
+  id: string;
+  metadata: Record<string, unknown>;
+  tags: string[];
+  created_at: string;
+  importance: number | null;
+};
+
 export interface InitResult {
   personal: unknown | null;
   quick_contexts: unknown[];
   hot_contexts: unknown[];
-  actions: Array<{
-    id: string;
-    metadata: Record<string, unknown>;
-    tags: string[];
-    created_at: string;
-    importance: number | null;
-  }>;
+  actions: InitNode[];
+  goals: InitNode[];
   context_proposals: unknown[];
   playbook: { name: string; content: string } | null;
 }
@@ -437,19 +453,18 @@ export async function initContext(
     playbookPromise,
   ]);
 
+  const toInitNode = (a: InitCache["actions"][number]): InitNode => ({
+    id: a.id, metadata: a.metadata, tags: a.tags, created_at: a.created_at, importance: a.importance,
+  });
+
   // Cache hit — return immediately
   if (cache) {
     return {
       personal: cache.personal,
       quick_contexts: cache.quick,
       hot_contexts: cache.hot,
-      actions: cache.actions.map(a => ({
-        id: a.id,
-        metadata: a.metadata,
-        tags: a.tags,
-        created_at: a.created_at,
-        importance: a.importance,
-      })),
+      actions: cache.actions.map(toInitNode),
+      goals: (cache.goals ?? []).map(toInitNode),
       context_proposals: cache.context_proposals ?? [],
       playbook: playbook as { name: string; content: string } | null,
     };
@@ -463,13 +478,8 @@ export async function initContext(
     personal: freshCache?.personal ?? null,
     quick_contexts: freshCache?.quick ?? [],
     hot_contexts: freshCache?.hot ?? [],
-    actions: (freshCache?.actions ?? []).map(a => ({
-      id: a.id,
-      metadata: a.metadata,
-      tags: a.tags,
-      created_at: a.created_at,
-      importance: a.importance,
-    })),
+    actions: (freshCache?.actions ?? []).map(toInitNode),
+    goals: (freshCache?.goals ?? []).map(toInitNode),
     context_proposals: freshCache?.context_proposals ?? [],
     playbook: playbook as { name: string; content: string } | null,
   };

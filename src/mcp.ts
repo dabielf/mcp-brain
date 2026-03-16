@@ -139,14 +139,16 @@ export function createMcpBrainServer(env: Env, db: Database) {
         sort: z.enum(["relevance", "newest", "oldest"]).default("relevance").describe("Sort order: 'relevance' (semantic, default), 'newest', or 'oldest' (chronological)"),
         since: z.string().optional().describe("Only return nodes created on or after this ISO date (e.g. '2026-03-06'). Requires timezone to be configured via set_setting."),
         min_importance: z.coerce.number().min(0).max(1).optional().describe("Filter nodes below this importance score (0.0-1.0)"),
+        metadata_filter: z.record(z.string(), z.unknown()).optional().describe("Filter by metadata fields — all key-value pairs must match (equality, AND logic). Example: { status: \"active\" }"),
+        metadata_exclude: z.record(z.string(), z.unknown()).optional().describe("Exclude by metadata fields — nodes matching any key-value pair are excluded. Example: { status: \"completed\" }"),
       },
     },
-    async ({ query, type, tags, limit, include_links, sort, since, min_importance }) => {
+    async ({ query, type, tags, limit, include_links, sort, since, min_importance, metadata_filter, metadata_exclude }) => {
       if (sort === "relevance" && !query) {
         return { content: [{ type: "text", text: JSON.stringify({ error: "A query is required when sort is 'relevance'. Provide a search query or use sort='newest' to browse chronologically." }) }] };
       }
       const [nodeResults, contextMatches] = await Promise.all([
-        searchNodes(query ?? null, type ?? null, tags ?? null, limit, include_links, sort, since ?? null, min_importance ?? null, db, env),
+        searchNodes(query ?? null, type ?? null, tags ?? null, limit, include_links, sort, since ?? null, min_importance ?? null, db, env, 0, (metadata_filter as Record<string, unknown>) ?? null, (metadata_exclude as Record<string, unknown>) ?? null),
         query
           ? searchContexts(query, db, env, 3).then(rows => rows.map(c => ({
               name: c.name, context_type: c.contextType,
@@ -174,7 +176,7 @@ export function createMcpBrainServer(env: Env, db: Database) {
       const result = await updateNode(node_id, (metadata as Record<string, unknown>) ?? null, tags ?? null, db, env);
       // If this was an action node, rebuild init cache so resolved status propagates
       const [nodeRow] = await db.select({ type: nodes.type }).from(nodes).where(eq(nodes.id, node_id));
-      if (nodeRow?.type === "action") rebuildInitCache(db, env).catch(() => {});
+      if (nodeRow?.type === "action" || nodeRow?.type === "goal") rebuildInitCache(db, env).catch(() => {});
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
   );
