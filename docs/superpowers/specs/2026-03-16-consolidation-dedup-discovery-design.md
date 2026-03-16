@@ -42,9 +42,6 @@ consolidatedAt: timestamp("consolidated_at", { withTimezone: true }),
 
 This cleanly separates "agent updated the content" (`updatedAt`) from "pipeline last looked at this" (`consolidatedAt`).
 
-#### 1c. Cap pending_updates array size
-
-Maximum 10 pending_updates per context. When adding new suggestions, if `existing.length + new.length > 10`, keep the 10 most recent (newest first). This prevents unbounded growth if the agent never reviews a context.
 
 #### 1b. Include existing pending_updates in LLM prompt
 
@@ -116,7 +113,7 @@ From scored & unmatched tags:
 
 The serendipity pick uses scores as weights: `probability(tag) = tag.score / sum(all_remaining_scores)`. Higher scores are more likely but any tag above the floor has a chance.
 
-**Rejection memory**: When the LLM rejects a serendipity candidate (returns empty for that tag), store the tag name in KV (`PROPOSAL_REJECTED:{tag_name}`, TTL 7 days). Rejected tags are excluded from the serendipity pool for that period. This prevents the same low-quality tag from being proposed and rejected repeatedly.
+**Rejection memory**: When the LLM rejects a serendipity candidate (returns empty for that tag), store the tag name in KV (`PROPOSAL_REJECTED:{tag_name}`, TTL 3 days). Rejected tags are excluded from the serendipity pool for that period. 3 days is enough to avoid spam while staying reactive — if the tag gains nodes, the scoring system can promote it to top 3 directly.
 
 Total: up to 4 proposals per run (3 deterministic + 1 random).
 
